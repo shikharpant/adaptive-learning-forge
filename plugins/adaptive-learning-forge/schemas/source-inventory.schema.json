@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-source-inventory:v1",
+  "type": "object",
+  "required": ["schema_version", "release_allowed", "production_release_allowed", "records"],
+  "properties": {
+    "schema_version": {"const": "adaptive-source-inventory:v1"},
+    "release_allowed": {"type": "boolean"},
+    "production_release_allowed": {"type": "boolean"},
+    "records": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["location", "status"],
+        "properties": {
+          "location": {"type": ["string", "null"]},
+          "status": {"type": "string"},
+          "license": {"type": ["string", "null"]},
+          "license_evidence": {"type": ["string", "null"]},
+          "license_evidence_ref": {"type": ["string", "null"]},
+          "license_evidence_sha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"},
+          "license_evidence_verified": {"type": "boolean"},
+          "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "bytes": {"type": "integer", "minimum": 0},
+          "mime_type": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

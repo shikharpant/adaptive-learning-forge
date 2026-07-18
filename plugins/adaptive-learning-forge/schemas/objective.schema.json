@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-objective:v1",
+  "type": "object",
+  "required": ["id", "statement", "origin", "resource_id", "evidence_ids"],
+  "properties": {
+    "id": {"type": "string"},
+    "statement": {"type": "string", "minLength": 3, "maxLength": 500},
+    "origin": {"enum": ["source-stated", "luna-medium-inferred"]},
+    "resource_id": {"type": "string"},
+    "evidence_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

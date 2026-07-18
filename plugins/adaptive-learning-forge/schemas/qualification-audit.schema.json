@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-qualification-audit:v1",
+  "type": "object",
+  "required": ["family", "proposal", "decision", "evidence_ids", "context", "agrees", "critical_error"],
+  "properties": {
+    "family": {"enum": ["skills", "mappings", "scoring_items", "prerequisites"]},
+    "proposal": {"type": "object"},
+    "decision": {
+      "type": "object",
+      "required": ["decision", "confidence", "rationale", "replacement", "critical_error"],
+      "properties": {
+        "decision": {"enum": ["accept", "reject", "uncertain"]},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "rationale": {"type": "string"},
+        "replacement": {"type": ["string", "null"]},
+        "critical_error": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "evidence_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "context": {
+      "type": "object",
+      "properties": {
+        "duplicate_candidates": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": ["id", "statement"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1},
+              "statement": {"type": "string", "minLength": 3},
+              "type": {}, "action": {}, "object": {}, "conditions": {},
+              "representations": {}, "evidence_ids": {}, "status": {}
+              , "supersedes": {}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "agrees": {"type": "boolean"},
+    "critical_error": {"type": "boolean"}
+  },
+  "additionalProperties": false
+}

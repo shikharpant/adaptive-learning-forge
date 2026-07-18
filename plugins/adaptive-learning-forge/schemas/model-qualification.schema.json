@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-model-qualification-report:v1",
+  "type": "object",
+  "required": ["schema_version", "review_authority", "families", "audit_passed", "production_inference", "qualified", "release_claim"],
+  "properties": {
+    "schema_version": {"const": "adaptive-model-qualification-report:v1"},
+    "review_authority": {"const": "sol:high"},
+    "families": {"type": "array", "minItems": 4, "maxItems": 4, "items": {
+      "type": "object",
+      "required": ["schema_version", "family", "population_size", "sample_size", "required_sample_size", "agreement", "critical_errors", "authoritative_rejections", "review_authority", "qualified", "release_claim"],
+      "properties": {
+        "schema_version": {"const": "adaptive-model-qualification:v1"},
+        "family": {"enum": ["skills", "mappings", "scoring_items", "prerequisites"]},
+        "population_size": {"type": "integer", "minimum": 0},
+        "sample_size": {"type": "integer", "minimum": 0, "maximum": 200},
+        "required_sample_size": {"type": "integer", "minimum": 0, "maximum": 200},
+        "agreement": {"type": "number", "minimum": 0, "maximum": 1},
+        "critical_errors": {"type": "integer", "minimum": 0},
+        "authoritative_rejections": {"type": "integer", "minimum": 0},
+        "review_authority": {"const": "sol:high"},
+        "qualified": {"type": "boolean"},
+        "release_claim": {"enum": ["draft", "model-qualified-low-stakes"]}
+      },
+      "additionalProperties": false
+    }, "uniqueItems": true},
+    "audit_passed": {"type": "boolean"},
+    "production_inference": {"type": "boolean"},
+    "qualified": {"type": "boolean"},
+    "release_claim": {"enum": ["draft", "model-qualified-low-stakes"]}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-edge:v1",
+  "type": "object",
+  "required": ["id", "relation", "source", "target", "review_status"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "relation": {"enum": ["contains", "teaches", "assesses"]},
+    "source": {"type": "string"},
+    "target": {"type": "string"},
+    "review_status": {"const": "accepted"},
+    "mapping_role": {"enum": ["primary", "supporting"]},
+    "evidence": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "provenance": {"type": "string"}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-serving-release:v2",
+  "type": "object",
+  "required": ["schema_version", "project_id", "title", "subject", "language", "release_status", "release_claim", "model_roles", "counts", "licenses", "source_fingerprints", "build_fingerprint", "inference"],
+  "properties": {
+    "schema_version": {"const": "adaptive-serving-release:v2"},
+    "release_status": {"enum": ["draft", "remediating", "model-qualified"]},
+    "release_claim": {"enum": ["low-stakes-provisional", "draft", "model-qualified-low-stakes"]},
+    "project_id": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 45},
+    "title": {"type": "string", "minLength": 1, "maxLength": 240},
+    "subject": {"type": "string", "minLength": 1, "maxLength": 240},
+    "language": {"const": "en"},
+    "model_roles": {"type": "object"},
+    "counts": {
+      "type": "object",
+      "required": ["nodes", "edges", "evidence", "skills", "items", "qmatrix_entries"],
+      "properties": {
+        "nodes": {"type": "integer", "minimum": 1},
+        "edges": {"type": "integer", "minimum": 1},
+        "evidence": {"type": "integer", "minimum": 1},
+        "skills": {"type": "integer", "minimum": 1},
+        "items": {"type": "integer", "minimum": 1},
+        "qmatrix_entries": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "licenses": {
+      "type": "object", "required": ["software", "annotations", "sources"],
+      "properties": {
+        "software": {"const": "MIT"},
+        "annotations": {"enum": ["CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"]},
+        "sources": {"type": "array", "minItems": 1, "items": {"type": "string"}, "uniqueItems": true}
+      }, "additionalProperties": false
+    },
+    "source_fingerprints": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-f0-9]{64}$"}},
+    "build_fingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "inference": {
+      "type": "object",
+      "required": ["provider", "policy_version", "production_capable", "roles"],
+      "properties": {
+        "provider": {"type": "string"},
+        "policy_version": {"type": "string"},
+        "production_capable": {"type": "boolean"},
+        "roles": {"type": "object"},
+        "codex_cli_version": {"type": "string"},
+        "policy_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      },
+      "additionalProperties": false
+    },
+    "model_qualification": {"type": "object"},
+    "remediation_round": {"type": "integer"}
+  },
+  "additionalProperties": false
+}

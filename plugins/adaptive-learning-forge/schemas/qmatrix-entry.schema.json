@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-primary-qmatrix-entry:v1",
+  "type": "object",
+  "required": ["item_id", "skill_id", "edge_id", "mapping_role", "q"],
+  "properties": {
+    "item_id": {"type": "string"},
+    "skill_id": {"type": "string"},
+    "edge_id": {"type": "string"},
+    "mapping_role": {"const": "primary"},
+    "q": {"const": 1}
+  },
+  "additionalProperties": false
+}

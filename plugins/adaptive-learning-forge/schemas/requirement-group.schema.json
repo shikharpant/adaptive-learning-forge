@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-requirement-group:v1",
+  "type": "object",
+  "required": ["id", "dependent_skill_id", "mode", "member_skill_ids", "strength", "evidence_ids", "review_status"],
+  "properties": {
+    "id": {"type": "string"},
+    "dependent_skill_id": {"type": "string"},
+    "mode": {"enum": ["all_of", "any_of"]},
+    "member_skill_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
+    "strength": {"enum": ["hard", "soft"]},
+    "evidence_ids": {"type": "array", "items": {"type": "string"}},
+    "review_status": {"enum": ["pending", "accepted", "rejected"]},
+    "provenance": {"type": "string"}
+  },
+  "additionalProperties": false
+}

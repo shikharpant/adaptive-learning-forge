@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-exclusion:v1",
+  "type": "object",
+  "required": ["type", "id", "reason", "evidence_ids"],
+  "properties": {
+    "type": {"enum": ["objective", "item"]},
+    "id": {"type": "string", "minLength": 1},
+    "reason": {"enum": ["skill_proposal_not_accepted", "skill_deduplication_unresolved", "duplicate_prompt", "mapping_not_accepted", "mapping_endpoint_not_permitted", "scoring_contract_not_accepted"]},
+    "evidence_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+  },
+  "additionalProperties": false
+}

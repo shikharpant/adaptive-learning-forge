@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-node:v1",
+  "type": "object",
+  "required": ["id", "type", "status"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "type": {"enum": ["course", "resource", "item", "skill"]},
+    "status": {"const": "accepted"},
+    "title": {"type": "string", "minLength": 1, "maxLength": 500},
+    "text": {"type": "string", "maxLength": 12000},
+    "content_truncated": {"type": "boolean"},
+    "prompt": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "statement": {"type": "string", "minLength": 3, "maxLength": 500},
+    "action": {"type": "string", "minLength": 1, "maxLength": 80},
+    "object": {"type": "string", "minLength": 1, "maxLength": 300},
+    "conditions": {"type": "array", "items": {"type": "string", "maxLength": 300}, "maxItems": 12},
+    "representations": {"type": "array", "items": {"type": "string", "maxLength": 300}, "maxItems": 12},
+    "evidence_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "generated": {"type": "boolean"},
+    "supersedes": {"type": "string"}
+  },
+  "allOf": [
+    {"if": {"properties": {"type": {"const": "skill"}}}, "then": {"required": ["statement", "action", "object", "conditions", "representations", "evidence_ids"]}},
+    {"if": {"properties": {"type": {"const": "item"}}}, "then": {"required": ["prompt"]}},
+    {"if": {"properties": {"type": {"enum": ["course", "resource"]}}}, "then": {"required": ["title"]}}
+  ],
+  "additionalProperties": false
+}

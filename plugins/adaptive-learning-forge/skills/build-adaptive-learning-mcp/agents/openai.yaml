@@ -1,0 +1,6 @@
+interface:
+  display_name: "Build Adaptive Learning MCP"
+  short_description: "Turn licensed learning material into an adaptive Codex tutor"
+  default_prompt: "Use $build-adaptive-learning-mcp to turn this licensed learning material into a guided adaptive Codex tutor."
+policy:
+  allow_implicit_invocation: true

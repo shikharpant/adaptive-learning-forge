@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ -n "${ADAPTIVE_FORGE_PYTHON:-}" ]; then
+  PY="$ADAPTIVE_FORGE_PYTHON"
+else
+  PY=$("$ROOT/scripts/bootstrap-runtime")
+fi
+export PYTHONDONTWRITEBYTECODE=1
+exec "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); from adaptive_forge.cli import main; raise SystemExit(main(sys.argv[2:]))' "$ROOT/src" "$@"

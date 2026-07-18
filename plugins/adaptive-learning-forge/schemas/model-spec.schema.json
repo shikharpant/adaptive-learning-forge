@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-model:v1",
+  "type": "object",
+  "required": ["schema_version", "status", "mastery_model", "ability_model", "empirical_reliability", "dif_status"],
+  "properties": {
+    "schema_version": {"const": "adaptive-model:v1"},
+    "status": {"const": "provisional"},
+    "mastery_model": {"const": "beta-bernoulli"},
+    "ability_model": {"type": "null"},
+    "empirical_reliability": {"type": "null"},
+    "dif_status": {"const": "not_tested"}
+  },
+  "additionalProperties": false
+}

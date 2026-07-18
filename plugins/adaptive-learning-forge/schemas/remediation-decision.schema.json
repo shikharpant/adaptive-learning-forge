@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-remediation-decision:v1",
+  "type": "object",
+  "required": ["family", "outcome"],
+  "properties": {
+    "family": {"enum": ["skills", "mappings", "scoring_items", "prerequisites"]},
+    "outcome": {"enum": ["revised", "merged", "remapped", "reclassified", "unresolved", "excluded_for_regeneration", "coverage_item_added"]},
+    "old_id": {"type": "string"},
+    "new_id": {"type": "string"},
+    "item_id": {"type": "string"},
+    "skill_id": {"type": "string"},
+    "classification": {"type": "string"},
+    "feedback": {"type": "object"},
+    "reason": {"type": "string"},
+    "item_revised": {"type": "boolean"}
+  },
+  "additionalProperties": false
+}

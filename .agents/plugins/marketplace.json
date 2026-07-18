@@ -1,0 +1,20 @@
+{
+  "name": "adaptive-learning-forge",
+  "interface": {
+    "displayName": "Adaptive Learning Forge"
+  },
+  "plugins": [
+    {
+      "name": "adaptive-learning-forge",
+      "source": {
+        "source": "local",
+        "path": "./plugins/adaptive-learning-forge"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

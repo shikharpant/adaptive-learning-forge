@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-mastery-prior:v1",
+  "type": "object",
+  "required": ["skill_id", "distribution", "alpha", "beta", "parameter_status"],
+  "properties": {
+    "skill_id": {"type": "string"},
+    "distribution": {"const": "beta"},
+    "alpha": {"type": "number", "exclusiveMinimum": 0},
+    "beta": {"type": "number", "exclusiveMinimum": 0},
+    "parameter_status": {"const": "provisional"}
+  },
+  "additionalProperties": false
+}

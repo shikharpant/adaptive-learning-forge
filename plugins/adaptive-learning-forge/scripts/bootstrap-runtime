@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+PY="${PYTHON:-python3.11}"
+"$PY" -c 'import sys,platform; assert sys.version_info[:2] == (3,11) and platform.system() == "Darwin" and platform.machine() == "arm64"' 2>/dev/null || {
+  echo "Adaptive Learning Forge requires macOS arm64 and CPython 3.11" >&2
+  exit 2
+}
+LOCK_FILE="$ROOT/wheelhouse/macos-arm64-cp311/requirements.lock"
+LOCK_ID=$(shasum -a 256 "$LOCK_FILE" | awk '{print substr($1,1,16)}')
+STATE_ROOT="${ADAPTIVE_FORGE_RUNTIME_DIR:-$HOME/.local/state/adaptive-learning-forge}"
+VENV="$STATE_ROOT/runtime-cp311-$LOCK_ID"
+if [ ! -x "$VENV/bin/python" ]; then
+  [ -d "$ROOT/wheelhouse/macos-arm64-cp311" ] || {
+    echo "Bundled offline wheelhouse is missing" >&2
+    exit 2
+  }
+  (cd "$ROOT/wheelhouse/macos-arm64-cp311" && shasum -a 256 -c checksums.sha256 >/dev/null) || {
+    echo "Bundled wheelhouse checksum verification failed" >&2
+    exit 2
+  }
+  mkdir -p "$(dirname "$VENV")"
+  BOOTSTRAP_LOCK="$VENV.bootstrap-lock"
+  mkdir "$BOOTSTRAP_LOCK" 2>/dev/null || {
+    echo "Another Adaptive Learning Forge bootstrap is active; retry shortly" >&2
+    exit 2
+  }
+  PARTIAL="$VENV.partial.$$"
+  cleanup() { rm -rf "$PARTIAL"; rmdir "$BOOTSTRAP_LOCK" 2>/dev/null || true; }
+  trap cleanup EXIT INT TERM
+  if [ ! -x "$VENV/bin/python" ]; then
+    "$PY" -m venv "$PARTIAL"
+    "$PARTIAL/bin/pip" install --disable-pip-version-check --no-index \
+      --find-links "$ROOT/wheelhouse/macos-arm64-cp311" \
+      --requirement "$ROOT/wheelhouse/macos-arm64-cp311/requirements.lock" 1>&2
+    mv "$PARTIAL" "$VENV"
+  fi
+  rmdir "$BOOTSTRAP_LOCK"
+  trap - EXIT INT TERM
+fi
+printf '%s\n' "$VENV/bin/python"

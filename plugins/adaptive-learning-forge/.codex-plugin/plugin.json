@@ -1,0 +1,31 @@
+{
+  "name": "adaptive-learning-forge",
+  "version": "0.3.0",
+  "description": "Turn licensed English learning material into a local adaptive Codex tutor plugin",
+  "author": {
+    "name": "Adaptive Learning Forge contributors"
+  },
+  "license": "MIT",
+  "keywords": [
+    "education",
+    "adaptive-learning",
+    "knowledge-graph",
+    "mcp"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Adaptive Learning Forge",
+    "shortDescription": "Build adaptive tutors from licensed course material",
+    "longDescription": "Compile, remediate, model-qualify, validate, and package licensed English learning material as a local low-stakes adaptive-learning Codex plugin.",
+    "developerName": "Adaptive Learning Forge contributors",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive"
+    ],
+    "defaultPrompt": [
+      "Build an adaptive-learning MCP from this course material.",
+      "Turn this textbook into a guided Codex tutor.",
+      "Resume my adaptive tutor build."
+    ]
+  }
+}

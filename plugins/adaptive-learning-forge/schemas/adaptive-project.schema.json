@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-project:v1",
+  "type": "object",
+  "required": ["schema_version", "project_id", "title", "subject", "language", "audience", "sources", "model_roles", "release_policy"],
+  "properties": {
+    "schema_version": {"const": "adaptive-project:v1"},
+    "project_id": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 45},
+    "title": {"type": "string", "minLength": 1},
+    "subject": {"type": "string", "minLength": 1},
+    "language": {"const": "en"},
+    "audience": {"type": "string", "minLength": 1},
+    "sources": {"type": "array", "minItems": 1, "items": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "url": {"type": "string"},
+        "license": {"type": "string", "minLength": 1},
+        "license_evidence": {"type": "string", "minLength": 1},
+        "license_evidence_snapshot": {"type": "string", "minLength": 1}
+      },
+      "anyOf": [{"required": ["path"]}, {"required": ["url"]}],
+      "additionalProperties": false
+    }},
+    "annotation_license": {"enum": ["CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"]},
+    "model_roles": {
+      "type": "object",
+      "required": ["worker", "judge", "adjudicator"],
+      "properties": {
+        "worker": {"const": {"model": "luna", "effort": "medium"}},
+        "judge": {"const": {"model": "sol", "effort": "low"}},
+        "adjudicator": {"const": {"model": "sol", "effort": "high"}}
+      },
+      "additionalProperties": false
+    },
+    "release_policy": {"const": "model-qualified-low-stakes"}
+  },
+  "additionalProperties": false
+}
