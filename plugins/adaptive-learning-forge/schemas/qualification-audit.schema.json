@@ -4,7 +4,7 @@
   "type": "object",
   "required": ["family", "proposal", "decision", "evidence_ids", "context", "agrees", "critical_error"],
   "properties": {
-    "family": {"enum": ["skills", "mappings", "scoring_items", "prerequisites"]},
+    "family": {"enum": ["skills", "skill_labels", "mappings", "scoring_items", "assessment_items", "scoring_contracts", "prerequisites"]},
     "proposal": {"type": "object"},
     "decision": {
       "type": "object",
@@ -37,7 +37,10 @@
             },
             "additionalProperties": false
           }
-        }
+        },
+        "item": {"type": "object"},
+        "primary_mapping": {"type": "object"},
+        "binding_note": {"type": "string", "maxLength": 1000}
       },
       "additionalProperties": false
     },

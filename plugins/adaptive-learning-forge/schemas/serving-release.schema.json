@@ -1,10 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "adaptive-serving-release:v2",
+  "$id": "adaptive-serving-release:v3",
   "type": "object",
   "required": ["schema_version", "project_id", "title", "subject", "language", "release_status", "release_claim", "model_roles", "counts", "licenses", "source_fingerprints", "build_fingerprint", "inference"],
   "properties": {
-    "schema_version": {"const": "adaptive-serving-release:v2"},
+    "schema_version": {"enum": ["adaptive-serving-release:v2", "adaptive-serving-release:v3"]},
+    "compiler_schema": {"type": "string", "minLength": 1, "maxLength": 100},
     "release_status": {"enum": ["draft", "remediating", "model-qualified"]},
     "release_claim": {"enum": ["low-stakes-provisional", "draft", "model-qualified-low-stakes"]},
     "project_id": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 45},
@@ -21,7 +22,10 @@
         "evidence": {"type": "integer", "minimum": 1},
         "skills": {"type": "integer", "minimum": 1},
         "items": {"type": "integer", "minimum": 1},
-        "qmatrix_entries": {"type": "integer", "minimum": 1}
+        "qmatrix_entries": {"type": "integer", "minimum": 1},
+        "accepted_contracts": {"type": "integer", "minimum": 0},
+        "contract_exclusions": {"type": "integer", "minimum": 0},
+        "reviewed_skill_labels": {"type": "integer", "minimum": 0}
       },
       "additionalProperties": false
     },
@@ -49,7 +53,16 @@
       "additionalProperties": false
     },
     "model_qualification": {"type": "object"},
-    "remediation_round": {"type": "integer"}
+    "remediation_round": {"type": "integer"},
+    "preparation": {"type": "object", "required": ["skill_labels", "scoring_contracts", "stage_fingerprints"], "properties": {
+      "skill_labels": {"const": "catalog/skill-labels-v1"},
+      "scoring_contracts": {"const": "contracts/scoring-contracts-v1"},
+      "stage_fingerprints": {"type": "object", "required": ["skill_labels", "scoring_contracts"], "properties": {
+        "skill_labels": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "scoring_contracts": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }, "additionalProperties": false}
+    }, "additionalProperties": false}
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "allOf": [{"if": {"properties": {"schema_version": {"const": "adaptive-serving-release:v3"}}}, "then": {"required": ["preparation"]}}]
 }

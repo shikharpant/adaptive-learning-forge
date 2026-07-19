@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-skill-label:v1",
+  "type": "object",
+  "required": ["schema_version", "skill_id", "source_statement", "source_statement_sha256", "display_label", "evidence_ids", "generation", "verification", "confidence", "verification_method", "review_status"],
+  "properties": {
+    "schema_version": {"const": "adaptive-skill-label:v1"},
+    "skill_id": {"type": "string", "minLength": 1, "maxLength": 200},
+    "source_statement": {"type": "string", "minLength": 3, "maxLength": 500},
+    "source_statement_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "display_label": {"type": "string", "minLength": 3, "maxLength": 120, "pattern": "^[^\\r\\n]+$"},
+    "evidence_ids": {"type": "array", "items": {"type": "string", "maxLength": 200}},
+    "generation": {"type": "object"},
+    "verification": {"type": "object"},
+    "adjudication": {"type": ["object", "null"]},
+    "confidence": {"type": "number", "minimum": 0.9, "maximum": 1},
+    "verification_method": {"const": "independent-model-review"},
+    "review_status": {"const": "accepted"}
+  },
+  "additionalProperties": false
+}

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .integrity import verify_checksum_ledger
 from .prerequisites import RequirementGroup
+from .preparation import canonical_sha256, text_sha256, serving_evidence_sha256
 
 
 def _schema_errors(schema_name: str, rows: list[dict]) -> list[dict]:
@@ -96,6 +97,18 @@ class ReleaseValidator:
             "audit/dedupe_decisions.jsonl",
             "audit/sol_high_qualification.jsonl",
             "audit/model_qualification_report.json",
+            "catalog/skill-labels-v1/labels.jsonl",
+            "catalog/skill-labels-v1/review-report.json",
+            "catalog/skill-labels-v1/manifest.json",
+            "catalog/skill-labels-v1/checksums.sha256",
+            "contracts/scoring-contracts-v1/contracts.jsonl",
+            "contracts/scoring-contracts-v1/exclusions.jsonl",
+            "contracts/scoring-contracts-v1/qualification-report.json",
+            "contracts/scoring-contracts-v1/manifest.json",
+            "contracts/scoring-contracts-v1/checksums.sha256",
+            "audit/skill_label_reviews.jsonl",
+            "audit/scoring_contract_reviews.jsonl",
+            "audit/preparation_feedback.jsonl",
         }
         for path in root.rglob("*") if root.exists() else ():
             if path.is_symlink():
@@ -128,6 +141,18 @@ class ReleaseValidator:
         objectives = read_jsonl(root / "audit/objectives.jsonl", errors)
         exclusions = read_jsonl(root / "audit/exclusions.jsonl", errors)
         dedupe_decisions = read_jsonl(root / "audit/dedupe_decisions.jsonl", errors)
+        release_schema = manifest.get("schema_version")
+        labels: list[dict] = []
+        contracts: list[dict] = []
+        contract_exclusions: list[dict] = []
+        if release_schema == "adaptive-serving-release:v3":
+            labels = read_jsonl(root / "catalog/skill-labels-v1/labels.jsonl", errors)
+            contracts = read_jsonl(root / "contracts/scoring-contracts-v1/contracts.jsonl", errors)
+            contract_exclusions = read_jsonl(
+                root / "contracts/scoring-contracts-v1/exclusions.jsonl", errors)
+            for relative in ("catalog/skill-labels-v1", "contracts/scoring-contracts-v1"):
+                nested_errors, _ = verify_checksum_ledger(root / relative)
+                errors.extend({**row, "bundle": relative} for row in nested_errors)
         try: inventory = json.loads((root / "audit/source_inventory.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             inventory = {}
@@ -151,6 +176,13 @@ class ReleaseValidator:
         errors.extend(_schema_errors("exclusion.schema.json", exclusions))
         errors.extend(_schema_errors("dedupe-decision.schema.json", dedupe_decisions))
         errors.extend(_schema_errors("source-inventory.schema.json", [inventory]))
+        if release_schema == "adaptive-serving-release:v3":
+            errors.extend(_schema_errors("reviewed-skill-label.schema.json", labels))
+            errors.extend(_schema_errors("qualified-scoring-contract.schema.json", contracts))
+            errors.extend(_schema_errors("scoring-contract-exclusion.schema.json",
+                                         contract_exclusions))
+            errors.extend(_schema_errors("scoring-contract.schema.json",
+                                         [row.get("contract", {}) for row in contracts]))
         qualification_path = root / "audit/model_qualification_report.json"
         audit_path = root / "audit/sol_high_qualification.jsonl"
         qualification = None
@@ -518,8 +550,134 @@ class ReleaseValidator:
         errors.extend(_schema_errors("model-spec.schema.json", [model_spec]))
         if {row.get("skill_id") for row in priors} != {row.get("id") for row in skills}:
             errors.append({"code": "mastery_prior_skill_mismatch"})
-        if manifest.get("schema_version") != "adaptive-serving-release:v2":
+        if release_schema not in {"adaptive-serving-release:v2", "adaptive-serving-release:v3"}:
             errors.append({"code": "unsupported_release_schema"})
+        if release_schema == "adaptive-serving-release:v3":
+            if manifest.get("compiler_schema") != "adaptive-compiler:v10":
+                errors.append({"code": "invalid_v3_compiler_schema"})
+            skill_by_id = {row.get("id"): row for row in skills}
+            label_ids = [row.get("skill_id") for row in labels]
+            if label_ids != sorted(label_ids):
+                errors.append({"code": "skill_labels_not_deterministically_sorted"})
+            if len(label_ids) != len(set(label_ids)):
+                errors.append({"code": "duplicate_reviewed_skill_label"})
+            if set(label_ids) != set(skill_by_id):
+                errors.append({"code": "reviewed_skill_label_coverage_mismatch"})
+            normalized_labels = [" ".join(re.findall(r"[a-z0-9]+",
+                                                      str(row.get("display_label", "")).casefold()))
+                                 for row in labels]
+            if len(normalized_labels) != len(set(normalized_labels)):
+                errors.append({"code": "duplicate_normalized_skill_label"})
+            for label in labels:
+                skill = skill_by_id.get(label.get("skill_id"), {})
+                if (label.get("source_statement") != skill.get("statement")
+                        or label.get("source_statement_sha256")
+                        != text_sha256(str(skill.get("statement", "")))):
+                    errors.append({"code": "skill_label_source_statement_mismatch",
+                                   "skill_id": label.get("skill_id")})
+                if set(label.get("evidence_ids", ())) - evidence_ids:
+                    errors.append({"code": "dangling_skill_label_evidence",
+                                   "skill_id": label.get("skill_id")})
+            q_by_item = {row.get("item_id"): row for row in qrows}
+            node_by_id = {row.get("id"): row for row in nodes}
+            evidence_by_id = {row.get("id"): row for row in evidence}
+            dispositions = contracts + contract_exclusions
+            disposition_ids = [row.get("item_id") for row in dispositions]
+            if [row.get("item_id") for row in contracts] != sorted(
+                    row.get("item_id") for row in contracts):
+                errors.append({"code": "contracts_not_deterministically_sorted"})
+            if [row.get("item_id") for row in contract_exclusions] != sorted(
+                    row.get("item_id") for row in contract_exclusions):
+                errors.append({"code": "contract_exclusions_not_deterministically_sorted"})
+            if len(disposition_ids) != len(set(disposition_ids)):
+                errors.append({"code": "duplicate_contract_disposition"})
+            contract_keys = [row.get("contract_key") for row in dispositions]
+            if len(contract_keys) != len(set(contract_keys)):
+                errors.append({"code": "duplicate_contract_key"})
+            if set(disposition_ids) != set(q_by_item):
+                errors.append({"code": "contract_disposition_coverage_mismatch"})
+            ready = Counter(row.get("skill_id") for row in contracts)
+            for skill_id in skill_by_id:
+                if ready[skill_id] < 2:
+                    errors.append({"code": "insufficient_contract_ready_items",
+                                   "skill_id": skill_id, "actual": ready[skill_id]})
+            for disposition in dispositions:
+                item_id = disposition.get("item_id")
+                qrow = q_by_item.get(item_id, {})
+                item = node_by_id.get(item_id, {})
+                if disposition.get("skill_id") != qrow.get("skill_id"):
+                    errors.append({"code": "contract_primary_mapping_endpoint_mismatch",
+                                   "item_id": item_id})
+                if disposition.get("release_build_fingerprint") != manifest.get("build_fingerprint"):
+                    errors.append({"code": "contract_release_fingerprint_mismatch",
+                                   "item_id": item_id})
+                if disposition.get("item_content_sha256") != canonical_sha256(
+                        {"prompt": item.get("prompt"), "title": item.get("title")}):
+                    errors.append({"code": "contract_item_hash_mismatch", "item_id": item_id})
+                if disposition.get("primary_mapping_sha256") != canonical_sha256(qrow):
+                    errors.append({"code": "contract_mapping_hash_mismatch", "item_id": item_id})
+                evidence_hashes = disposition.get("evidence_sha256", {})
+                if (set(evidence_hashes) != set(disposition.get("evidence_ids", ()))
+                        or any(evidence_id not in evidence_by_id
+                               or evidence_hashes[evidence_id] != serving_evidence_sha256(
+                                   evidence_by_id[evidence_id]) for evidence_id in evidence_hashes)):
+                    errors.append({"code": "contract_evidence_hash_mismatch", "item_id": item_id})
+                binding = {key: disposition.get(key) for key in (
+                    "release_build_fingerprint", "item_id", "item_content_sha256",
+                    "primary_mapping_sha256", "evidence_ids", "evidence_sha256",
+                    "contract_prompt_version", "contract_schema_version",
+                    "inference_policy_sha256")}
+                if disposition.get("contract_key") != canonical_sha256(binding):
+                    errors.append({"code": "contract_key_mismatch", "item_id": item_id})
+                contract_payload = disposition.get("contract", {})
+                if (contract_payload.get("evidence_ids") != disposition.get("evidence_ids")
+                        or contract_payload.get("licence") != disposition.get("licence")):
+                    errors.append({"code": "contract_payload_provenance_mismatch",
+                                   "item_id": item_id})
+            try:
+                contract_report = json.loads((root / "contracts/scoring-contracts-v1/qualification-report.json").read_text())
+                label_report = json.loads((root / "catalog/skill-labels-v1/review-report.json").read_text())
+                contract_manifest = json.loads((root / "contracts/scoring-contracts-v1/manifest.json").read_text())
+                label_manifest = json.loads((root / "catalog/skill-labels-v1/manifest.json").read_text())
+            except (OSError, json.JSONDecodeError) as exc:
+                errors.append({"code": "invalid_preparation_report", "message": str(exc)})
+                contract_report, label_report, contract_manifest, label_manifest = {}, {}, {}, {}
+            if not contract_report.get("qualified"):
+                errors.append({"code": "contract_coverage_gate_not_passed"})
+            simulations = contract_report.get("coverage", {}).get("simulations", {})
+            if (set(simulations) != {"low", "middle", "high"}
+                    or any(not row.get("terminated_safely")
+                           or not row.get("within_normal_window")
+                           or (len(contracts) >= 12 and not 12 <= row.get("questions", 0) <= 20)
+                           or (len(contracts) < 12 and row.get("questions") != len(contracts))
+                           for row in simulations.values())):
+                errors.append({"code": "diagnostic_trajectory_gate_mismatch"})
+            if not label_report.get("complete"):
+                errors.append({"code": "skill_label_gate_not_passed"})
+            if (label_report.get("population_size") != len(skills)
+                    or label_report.get("accepted") != len(labels)
+                    or label_manifest.get("counts", {}).get("serving_skills") != len(skills)
+                    or label_manifest.get("counts", {}).get("accepted_labels") != len(labels)):
+                errors.append({"code": "skill_label_bundle_count_mismatch"})
+            if (contract_report.get("eligible_items") != len(qrows)
+                    or contract_report.get("accepted_contracts") != len(contracts)
+                    or contract_report.get("excluded_items") != len(contract_exclusions)
+                    or contract_manifest.get("counts", {}).get("eligible_items") != len(qrows)
+                    or contract_manifest.get("counts", {}).get("accepted_contracts") != len(contracts)
+                    or contract_manifest.get("counts", {}).get("excluded_items")
+                    != len(contract_exclusions)):
+                errors.append({"code": "scoring_contract_bundle_count_mismatch"})
+            preparation = manifest.get("preparation", {})
+            stage_fingerprints = preparation.get("stage_fingerprints", {})
+            if (stage_fingerprints.get("skill_labels")
+                    != label_manifest.get("stage_fingerprint")
+                    or stage_fingerprints.get("scoring_contracts")
+                    != contract_manifest.get("stage_fingerprint")
+                    or label_manifest.get("source_build_fingerprint")
+                    != manifest.get("build_fingerprint")
+                    or contract_manifest.get("source_build_fingerprint")
+                    != manifest.get("build_fingerprint")):
+                errors.append({"code": "preparation_stage_manifest_mismatch"})
         expected_model_roles = {
             "worker": {"model": "luna", "effort": "medium"},
             "judge": {"model": "sol", "effort": "low"},
@@ -540,9 +698,16 @@ class ReleaseValidator:
             if (inference_record.get("provider") != "codex"
                     or inference_record.get("production_capable") is not True):
                 errors.append({"code": "nonproduction_inference_claim"})
+            if (release_schema == "adaptive-serving-release:v3"
+                    and inference_record.get("policy_version") != "adaptive-codex-inference:v6"):
+                errors.append({"code": "stale_v3_inference_policy"})
             family_rows = model_qualification.get("families", [])
             families = {row.get("family"): row for row in family_rows if isinstance(row, dict)}
-            for family in {"skills", "mappings", "scoring_items", "prerequisites"}:
+            required_families = ({"skills", "skill_labels", "mappings", "assessment_items",
+                                  "scoring_contracts", "prerequisites"}
+                                 if release_schema == "adaptive-serving-release:v3" else
+                                 {"skills", "mappings", "scoring_items", "prerequisites"})
+            for family in required_families:
                 if not families.get(family, {}).get("qualified"):
                     errors.append({"code": "qualification_family_missing", "family": family})
             if any(not _accepted_judgment(row.get("decision", {})) for row in audit_rows):
@@ -550,9 +715,14 @@ class ReleaseValidator:
             active_population = Counter({
                 "skills": sum(row.get("assertion_type") == "skill" for row in active_reviews),
                 "mappings": sum(row.get("assertion_type") == "mapping" for row in active_reviews),
-                "scoring_items": sum(row.get("assertion_type") == "scoring_item" for row in active_reviews),
+                ("assessment_items" if release_schema == "adaptive-serving-release:v3" else
+                 "scoring_items"): sum(row.get("assertion_type") == "scoring_item"
+                                       for row in active_reviews),
                 "prerequisites": sum(row.get("assertion_type") == "prerequisite" for row in active_reviews),
             })
+            if release_schema == "adaptive-serving-release:v3":
+                active_population["skill_labels"] = len(labels)
+                active_population["scoring_contracts"] = len(contracts)
             for family, population in active_population.items():
                 if families.get(family, {}).get("population_size") != population:
                     errors.append({"code": "qualification_population_mismatch", "family": family,
@@ -565,6 +735,10 @@ class ReleaseValidator:
         actual_counts = {"nodes": len(nodes), "edges": len(edges), "evidence": len(evidence),
                          "skills": len(skills), "qmatrix_entries": len(qrows),
                          "items": sum(row.get("type") == "item" for row in nodes)}
+        if release_schema == "adaptive-serving-release:v3":
+            actual_counts.update({"accepted_contracts": len(contracts),
+                                  "contract_exclusions": len(contract_exclusions),
+                                  "reviewed_skill_labels": len(labels)})
         if any(expected_counts.get(key) != value for key, value in actual_counts.items()):
             errors.append({"code": "manifest_count_mismatch", "expected": expected_counts, "actual": actual_counts})
         return {"schema_version": "adaptive-release-validation:v1", "valid": not errors and not warnings,

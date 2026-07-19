@@ -17,8 +17,8 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 
-SCHEMA_VERSION = "adaptive-learning-transition:v4"
-PROTOCOL = "adaptive-codex-tutor:v4"
+SCHEMA_VERSION = "adaptive-learning-transition:v5"
+PROTOCOL = "adaptive-codex-tutor:v5"
 DATABASE_VERSION = 2
 NOTICE = "Low-stakes provisional learning aid; not for grades, formal placement, or other high-stakes decisions."
 RESET_CONFIRMATION = "RESET LOCAL LEARNER DATA"
@@ -32,9 +32,14 @@ def read_jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def canonical_sha256(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
 def verify_release(release: Path) -> tuple[dict, str]:
     manifest = json.loads((release / "release_manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("schema_version") != "adaptive-serving-release:v2":
+    if manifest.get("schema_version") != "adaptive-serving-release:v3":
         raise RuntimeError("unsupported serving release schema")
     qualified = manifest.get("release_status") == "model-qualified" and manifest.get(
         "model_qualification", {}).get("qualified") is True
@@ -43,6 +48,8 @@ def verify_release(release: Path) -> tuple[dict, str]:
     if qualified and (manifest.get("inference", {}).get("provider") != "codex"
                       or manifest.get("inference", {}).get("production_capable") is not True):
         raise RuntimeError("serving release lacks production Codex provenance")
+    if qualified and manifest.get("inference", {}).get("policy_version") != "adaptive-codex-inference:v6":
+        raise RuntimeError("serving release uses a stale inference policy")
     checksum = release / "checksums.sha256"
     if not checksum.is_file():
         raise RuntimeError("release checksum ledger is missing")
@@ -72,6 +79,15 @@ def verify_release(release: Path) -> tuple[dict, str]:
         "audit/objectives.jsonl", "audit/model_reviews.jsonl", "audit/exclusions.jsonl",
         "audit/dedupe_decisions.jsonl",
         "audit/sol_high_qualification.jsonl", "audit/model_qualification_report.json",
+        "audit/skill_label_reviews.jsonl", "audit/scoring_contract_reviews.jsonl",
+        "audit/preparation_feedback.jsonl",
+        "catalog/skill-labels-v1/labels.jsonl",
+        "catalog/skill-labels-v1/review-report.json",
+        "catalog/skill-labels-v1/manifest.json",
+        "contracts/scoring-contracts-v1/contracts.jsonl",
+        "contracts/scoring-contracts-v1/exclusions.jsonl",
+        "contracts/scoring-contracts-v1/qualification-report.json",
+        "contracts/scoring-contracts-v1/manifest.json",
     }
     unexpected = [value for value in actual if value not in allowed
                   and not re.fullmatch(r"audit/remediation_round_[1-9][0-9]*\.jsonl", value)]
@@ -87,6 +103,28 @@ def verify_release(release: Path) -> tuple[dict, str]:
             raise RuntimeError(f"release checksum path escapes root: {relative}") from exc
         if not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != expected:
             raise RuntimeError(f"release checksum mismatch: {relative}")
+    for relative in ("catalog/skill-labels-v1", "contracts/scoring-contracts-v1"):
+        bundle = release / relative
+        nested = bundle / "checksums.sha256"
+        if not nested.is_file():
+            raise RuntimeError(f"nested checksum ledger is missing: {relative}")
+        nested_declared = {}
+        for number, line in enumerate(nested.read_text(encoding="utf-8").splitlines(), 1):
+            expected, separator, child = line.partition("  ")
+            pure = PurePosixPath(child)
+            if (not separator or len(expected) != 64
+                    or any(value not in "0123456789abcdef" for value in expected)
+                    or not child or pure.is_absolute() or ".." in pure.parts
+                    or "\\" in child or child == "checksums.sha256" or child in nested_declared):
+                raise RuntimeError(f"invalid nested checksum entry: {relative}:{number}")
+            nested_declared[child] = expected
+        nested_actual = {path.relative_to(bundle).as_posix() for path in bundle.rglob("*")
+                         if path.is_file() and path.name != "checksums.sha256"}
+        if set(nested_declared) != nested_actual:
+            raise RuntimeError(f"nested checksum ledger is incomplete: {relative}")
+        for child, expected in nested_declared.items():
+            if hashlib.sha256((bundle / child).read_bytes()).hexdigest() != expected:
+                raise RuntimeError(f"nested checksum mismatch: {relative}/{child}")
     fingerprint = hashlib.sha256(checksum.read_bytes()).hexdigest()
     return manifest, fingerprint
 
@@ -97,9 +135,23 @@ class Tutor:
         self.manifest, self.release_fingerprint = verify_release(release)
         self.nodes = {row["id"]: row for row in read_jsonl(release / "graph/nodes.jsonl")}
         self.skills = {row["id"]: row for row in read_jsonl(release / "graph/skills.jsonl")}
+        self.labels = {row["skill_id"]: row for row in read_jsonl(
+            release / "catalog/skill-labels-v1/labels.jsonl")}
         self.evidence = {row["id"]: row for row in read_jsonl(release / "graph/evidence.jsonl")}
-        self.q = read_jsonl(release / "qmatrix/primary_q_matrix.jsonl")
-        self.scoring = {row["item_id"]: row for row in read_jsonl(release / "psychometrics/scoring_specs.jsonl")}
+        all_q = read_jsonl(release / "qmatrix/primary_q_matrix.jsonl")
+        contract_rows = read_jsonl(release / "contracts/scoring-contracts-v1/contracts.jsonl")
+        exclusion_rows = read_jsonl(release / "contracts/scoring-contracts-v1/exclusions.jsonl")
+        qualified = {row["item_id"]: row for row in contract_rows}
+        excluded = {row["item_id"] for row in exclusion_rows}
+        if len(qualified) != len(contract_rows) or len(excluded) != len(exclusion_rows):
+            raise RuntimeError("runtime contract dispositions contain duplicate items")
+        if set(qualified) & excluded or set(qualified) | excluded != {row["item_id"] for row in all_q}:
+            raise RuntimeError("runtime contract dispositions do not partition the Q-matrix")
+        self.all_q = all_q
+        self.contract_records = qualified
+        self.contract_exclusions = {row["item_id"]: row for row in exclusion_rows}
+        self.q = [row for row in all_q if row["item_id"] in qualified]
+        self.scoring = {item_id: row["contract"] for item_id, row in qualified.items()}
         group_path = release / "prerequisites/requirement_groups.jsonl"
         self.requirement_groups = read_jsonl(group_path) if group_path.is_file() else []
         self._validate_catalog()
@@ -119,6 +171,63 @@ class Tutor:
     def _validate_catalog(self) -> None:
         if not self.skills or not self.q:
             raise RuntimeError("runtime catalog is empty")
+        if set(self.labels) != set(self.skills):
+            raise RuntimeError("runtime reviewed-label catalog does not cover every skill")
+        if len(self.labels) != len(read_jsonl(
+                self.release / "catalog/skill-labels-v1/labels.jsonl")):
+            raise RuntimeError("runtime reviewed-label catalog contains duplicate skill IDs")
+        normalized_labels = [" ".join(re.findall(r"[a-z0-9]+",
+                                                  row["display_label"].casefold()))
+                             for row in self.labels.values()]
+        if len(normalized_labels) != len(set(normalized_labels)):
+            raise RuntimeError("runtime reviewed-label catalog contains duplicate labels")
+        for skill_id, label in self.labels.items():
+            statement = self.skills[skill_id].get("statement", "")
+            if (label.get("review_status") != "accepted"
+                    or label.get("source_statement") != statement
+                    or label.get("source_statement_sha256")
+                    != hashlib.sha256(statement.encode()).hexdigest()):
+                raise RuntimeError("runtime reviewed-label binding is invalid")
+        q_by_item = {row["item_id"]: row for row in self.all_q}
+        expected_policy_hash = (self.manifest.get("inference", {}).get("policy_sha256")
+                                or canonical_sha256(self.manifest.get("inference", {})))
+        for item_id, disposition in {
+                **self.contract_records, **self.contract_exclusions}.items():
+            qrow, item = q_by_item[item_id], self.nodes[item_id]
+            if (disposition.get("release_build_fingerprint")
+                    != self.manifest.get("build_fingerprint")
+                    or disposition.get("skill_id") != qrow.get("skill_id")
+                    or disposition.get("item_content_sha256") != canonical_sha256(
+                        {"prompt": item.get("prompt"), "title": item.get("title")})
+                    or disposition.get("primary_mapping_sha256") != canonical_sha256(qrow)
+                    or disposition.get("contract_prompt_version")
+                    != "adaptive-contract-qualification:v1"
+                    or disposition.get("contract_schema_version")
+                    != "adaptive-scoring-contract:v1"
+                    or disposition.get("inference_policy_sha256") != expected_policy_hash):
+                raise RuntimeError("runtime contract binding is stale or mismatched")
+            evidence_hashes = disposition.get("evidence_sha256", {})
+            if (set(evidence_hashes) != set(disposition.get("evidence_ids", []))
+                    or any(evidence_id not in self.evidence
+                           or evidence_hashes[evidence_id] != canonical_sha256(
+                               self.evidence[evidence_id]) for evidence_id in evidence_hashes)):
+                raise RuntimeError("runtime contract evidence binding is invalid")
+            binding = {key: disposition.get(key) for key in (
+                "release_build_fingerprint", "item_id", "item_content_sha256",
+                "primary_mapping_sha256", "evidence_ids", "evidence_sha256",
+                "contract_prompt_version", "contract_schema_version",
+                "inference_policy_sha256")}
+            if disposition.get("contract_key") != canonical_sha256(binding):
+                raise RuntimeError("runtime contract key is invalid")
+            if item_id in self.contract_records:
+                contract = disposition.get("contract", {})
+                if (disposition.get("qualification_status") != "accepted"
+                        or contract.get("schema_version") != "adaptive-scoring-contract:v1"
+                        or contract.get("evidence_ids") != disposition.get("evidence_ids")
+                        or contract.get("licence") != disposition.get("licence")):
+                    raise RuntimeError("runtime accepted contract payload is invalid")
+            elif disposition.get("qualification_status") != "excluded":
+                raise RuntimeError("runtime exclusion disposition is invalid")
         if any(row.get("mapping_role") != "primary" or row.get("q") != 1 for row in self.q):
             raise RuntimeError("runtime Q-matrix contains a non-primary mapping")
         if any(row.get("skill_id") not in self.skills or row.get("item_id") not in self.nodes for row in self.q):
@@ -139,7 +248,8 @@ class Tutor:
         if set(counts) != set(self.skills) or any(value < 2 for value in counts.values()):
             raise RuntimeError("runtime skill assessment coverage is incomplete")
         for item_id, spec in self.scoring.items():
-            if (spec.get("review_status") != "accepted" or not spec.get("acceptable_answers")
+            if (spec.get("schema_version") != "adaptive-scoring-contract:v1"
+                    or not spec.get("acceptable_answers")
                     or not spec.get("worked_solution") or not spec.get("rubric")):
                 raise RuntimeError(f"runtime scoring contract is incomplete: {item_id}")
         for group in self.requirement_groups:
@@ -387,7 +497,7 @@ class Tutor:
         if pending.get("phase") == "learning":
             recent = self.db.execute("SELECT score FROM attempts WHERE skill_id=? ORDER BY id DESC LIMIT 2", (skill_id,)).fetchall()
             mastered = alpha / (alpha + beta) >= .80 and successes >= 2 and all(value[0] >= .50 for value in recent)
-            if mastered: return self._recommend(message=f"Skill cleared: {self.skills[skill_id]['statement']}", kind="skill_cleared")
+            if mastered: return self._recommend(message=f"Skill cleared: {self.labels[skill_id]['display_label']}", kind="skill_cleared")
             return self._next_item("learning", skill_id=skill_id)
         if len(seen) < min(20, len(self.q)) and (len(seen) < 12 or len(self.q) < 12):
             return self._next_item("diagnostic")
@@ -407,7 +517,9 @@ class Tutor:
             mastery = row[0]/(row[0]+row[1]) if row else .5
             if mastery >= .80:
                 continue
-            ranked.append({"skill_id": skill_id, "statement": skill["statement"], "mastery": mastery,
+            ranked.append({"skill_id": skill_id,
+                           "display_label": self.labels[skill_id]["display_label"],
+                           "mastery": mastery,
                            "reason": "Recommended from current mastery uncertainty and accepted curriculum evidence."})
         ranked.sort(key=lambda row: (row["mastery"], row["skill_id"]))
         if not ranked:
@@ -489,7 +601,9 @@ class Tutor:
         rows = self.db.execute("SELECT * FROM mastery ORDER BY skill_id").fetchall()
         return {"schema_version": "adaptive-progress:v2", "provisional": True,
                 "release_fingerprint": self.release_fingerprint,
-                "skills": [{"skill_id": row[0], "mastery": row[1]/(row[1]+row[2]),
+                "skills": [{"skill_id": row[0],
+                            "display_label": self.labels[row[0]]["display_label"],
+                            "mastery": row[1]/(row[1]+row[2]),
                             "successful_items": row[3]} for row in rows]}
 
     def reset(self, token: str) -> dict:

@@ -60,8 +60,6 @@ class QualificationPolicy:
 
 
 class QualificationRunner:
-    FAMILIES = {"skill": "skills", "mapping": "mappings", "scoring_item": "scoring_items",
-                "prerequisite": "prerequisites"}
 
     def qualify(self, release: str | Path, output: str | Path, inference) -> dict:
         release, output = Path(release), Path(output)
@@ -74,6 +72,10 @@ class QualificationRunner:
         shutil.copytree(release, output)
         manifest_path = output / "release_manifest.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        is_v3 = manifest.get("schema_version") == "adaptive-serving-release:v3"
+        families = {"skill": "skills", "mapping": "mappings",
+                    "scoring_item": ("assessment_items" if is_v3 else "scoring_items"),
+                    "prerequisite": "prerequisites"}
         rows = [json.loads(line) for line in (output / "audit/model_reviews.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
         evidence_path = output / "graph/evidence.jsonl"
         evidence = {row["id"]: row for row in (
@@ -82,11 +84,47 @@ class QualificationRunner:
         skills = [json.loads(line) for line in
                   (output / "graph/skills.jsonl").read_text(encoding="utf-8").splitlines()
                   if line.strip()]
-        grouped: dict[str, list[dict]] = {family: [] for family in self.FAMILIES.values()}
+        nodes = {row["id"]: row for row in
+                 (json.loads(line) for line in
+                  (output / "graph/nodes.jsonl").read_text(encoding="utf-8").splitlines()
+                  if line.strip())}
+        q_by_item = {row["item_id"]: row for row in
+                     (json.loads(line) for line in
+                      (output / "qmatrix/primary_q_matrix.jsonl").read_text(
+                          encoding="utf-8").splitlines() if line.strip())}
+        grouped: dict[str, list[dict]] = {family: [] for family in families.values()}
         for row in rows:
-            family = self.FAMILIES.get(row.get("assertion_type"))
+            family = families.get(row.get("assertion_type"))
             if family and row.get("active", True) and _accepted(row.get("judgment", {})):
                 grouped[family].append(row)
+        if is_v3:
+            labels = [json.loads(line) for line in
+                      (output / "catalog/skill-labels-v1/labels.jsonl").read_text().splitlines()
+                      if line.strip()]
+            contracts = [json.loads(line) for line in
+                         (output / "contracts/scoring-contracts-v1/contracts.jsonl").read_text().splitlines()
+                         if line.strip()]
+            grouped["skill_labels"] = [
+                {"proposal": {key: row[key] for key in (
+                    "schema_version", "skill_id", "source_statement",
+                    "source_statement_sha256", "display_label", "evidence_ids",
+                    "review_status")},
+                 "evidence_ids": row.get("evidence_ids", [])} for row in labels]
+            grouped["scoring_contracts"] = [
+                {"proposal": {key: row[key] for key in (
+                    "schema_version", "contract_key", "item_id", "skill_id",
+                    "release_build_fingerprint", "item_content_sha256",
+                    "primary_mapping_sha256", "evidence_ids", "evidence_sha256",
+                    "contract_prompt_version", "contract_schema_version",
+                    "inference_policy_sha256", "contract", "source_evidence_ids",
+                    "licence", "qualification_status")},
+                 "evidence_ids": row.get("source_evidence_ids", []),
+                 "context": {"item": nodes[row["item_id"]],
+                             "primary_mapping": q_by_item[row["item_id"]],
+                             "binding_note": ("evidence_sha256 binds the canonical complete "
+                                              "evidence record; excerpt_sha256 separately binds "
+                                              "only the verbatim excerpt.")}}
+                for row in contracts]
         policy = QualificationPolicy(); audit_rows = []; reports = []
         for family, family_rows in sorted(grouped.items()):
             results = []
@@ -94,7 +132,7 @@ class QualificationRunner:
                 evidence_ids = set(row.get("evidence_ids", [])) | nested_evidence_ids(row.get("proposal", {}))
                 evidence_records = [evidence[evidence_id] for evidence_id in sorted(evidence_ids)
                                     if evidence_id in evidence]
-                context: dict = {}
+                context: dict = dict(row.get("context", {}))
                 if family == "skills":
                     statement = str(row.get("proposal", {}).get("statement", ""))
                     other_skills = [skill for skill in skills
@@ -114,7 +152,9 @@ class QualificationRunner:
                          "critical_error": bool(decision.get("critical_error", False))}
                 audit_rows.append(audit); results.append(audit)
             reports.append(policy.evaluate_family(family, results, population_size=len(family_rows)))
-        required = {"skills", "mappings", "scoring_items", "prerequisites"}
+        required = ({"skills", "skill_labels", "mappings", "assessment_items",
+                     "scoring_contracts", "prerequisites"} if is_v3 else
+                    {"skills", "mappings", "scoring_items", "prerequisites"})
         report_by_family = {row["family"]: row for row in reports}
         audit_passed = required.issubset(report_by_family) and all(row["qualified"] for row in reports)
         production_inference = (manifest.get("inference", {}).get("production_capable") is True

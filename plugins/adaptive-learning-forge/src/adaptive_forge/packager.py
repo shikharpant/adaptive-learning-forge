@@ -20,6 +20,8 @@ class PluginPackager:
         if not report["valid"]:
             raise ValueError(f"release validation failed: {report['errors']}")
         manifest = json.loads((release / "release_manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("schema_version") != "adaptive-serving-release:v3":
+            raise ValueError("Forge 0.4 packaging requires adaptive-serving-release:v3; rebuild v2 releases")
         qualified = (manifest.get("release_status") == "model-qualified"
                      and manifest.get("model_qualification", {}).get("qualified") is True
                      and manifest.get("inference", {}).get("production_capable") is True
@@ -54,7 +56,7 @@ class PluginPackager:
             shutil.copy2(plugin_root / "wheelhouse" / "THIRD_PARTY.md", target / "THIRD_PARTY.md")
         elif qualified:
             raise ValueError("production wheelhouse is missing for macOS arm64 CPython 3.11")
-        plugin = {"name": plugin_name, "version": "0.3.0", "description":
+        plugin = {"name": plugin_name, "version": "0.4.0", "description":
                       (f"Local adaptive learning for {manifest['title']}" if qualified else
                        f"Development-only adaptive learning preview for {manifest['title']}"), "license": "MIT",
                   "author": {"name": "Adaptive Learning Forge contributors"},
@@ -82,7 +84,7 @@ selection, scoring, skill clearance, and recommendations.
 ## Start or resume
 
 1. Call `start_or_resume` once when tutoring begins or after a restart.
-2. Require orchestration protocol `adaptive-codex-tutor:v4`; stop safely on an
+2. Require orchestration protocol `adaptive-codex-tutor:v5`; stop safely on an
    incompatible major version.
 3. Display the provisional low-stakes notice at onboarding.
 4. Follow exactly one returned `next_action` at a time. Resume the current open

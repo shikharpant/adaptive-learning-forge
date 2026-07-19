@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "adaptive-learning-forge"
-version = "0.3.0"
+version = "0.4.0"
 description = "Compile licensed learning material into local adaptive Codex tutor plugins"
 requires-python = ">=3.11,<3.12"
 license = {text = "MIT"}

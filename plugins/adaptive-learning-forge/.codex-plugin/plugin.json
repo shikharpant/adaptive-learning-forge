@@ -1,6 +1,6 @@
 {
   "name": "adaptive-learning-forge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Turn licensed English learning material into a local adaptive Codex tutor plugin",
   "author": {
     "name": "Adaptive Learning Forge contributors"

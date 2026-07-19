@@ -16,9 +16,11 @@ empirically calibrated.
 - One file, a directory of supported files, or one directly downloadable URL.
 - Documented source reuse and AI-processing rights with a saved licence
   snapshot.
-- Atomic skills, `teaches`, primary `assesses`, evidence-backed hard
-  prerequisites, two accepted items per serving skill, provisional Bayesian
-  mastery, and prerequisite-safe recommendations.
+- Atomic skills, one reviewed display label per serving skill, `teaches`,
+  primary `assesses`, complete accepted-or-excluded scoring-contract
+  dispositions, evidence-backed hard prerequisites, at least two accepted
+  contract-ready items per serving skill, provisional Bayesian mastery, and
+  prerequisite-safe recommendations.
 - Offline generated-plugin bootstrap from checksum-locked pinned wheels.
 
 The forge deterministically parses document structure before asking a model to
@@ -46,9 +48,10 @@ downloaded resource; this release does not crawl an entire website.
    evidence snapshot.
 2. `inventory` blocks missing, unsupported, non-English, scanned, or
    insufficiently licensed sources.
-3. `run` builds hash-gated immutable stages, reviews every assertion, performs
-   at most three linked remediation rounds, runs the blind Sol-high release
-   audit, validates the serving graph, and packages only a qualified release.
+3. `run` builds hash-gated immutable stages, reviews every serving label,
+   qualifies every primary-Q contract disposition, performs at most three
+   linked remediation rounds, runs the six-family blind Sol-high release audit,
+   validates the serving graph, and packages only a qualified v3 release.
 4. A resumed stage is reused only when its source, configuration, policy,
    model, schema, and output hashes still match. Otherwise a fresh workspace is
    required.
@@ -101,7 +104,7 @@ manifests, bootstrap it on a clean supported machine without network access,
 run `scripts/verify-installation`, scan for absolute paths and secrets, and
 confirm that no file exceeds GitHub's 100&nbsp;MB file limit.
 
-The production dogfood used two current CC BY 4.0 Carpentries resources fetched
+The Forge 0.3 production dogfood used two current CC BY 4.0 Carpentries resources fetched
 from their official sites on 18 July 2026. The saved **Introducing the Shell**
 source had SHA-256
 `15d04129e8b9d7d79c4d8d65285ec805fabc858b9b8f101b708477e450f07db4`,
@@ -121,12 +124,36 @@ and its official licence snapshot had SHA-256
   release with 2 skills, 4 independently mapped and scored items, 1 reviewed
   prerequisite, 8 nodes, 11 edges, and 5 evidence records. Sol high rejected
   one initial mapping, linked remediation replaced the item, and all four
-  qualification families then passed with 100% agreement and zero validation
+  original four qualification families then passed with 100% agreement and zero validation
   errors or warnings. The generated plugin bootstrapped entirely from the
   bundled wheelhouse and its real-stdio verifier passed all 8 tools, a 4-item
   diagnostic, recommendation and lesson generation, hint preservation, 8
   learning checks to provisional skill clearance, progress restoration, and
-  exact process-restart recovery without private-field leakage.
+exact process-restart recovery without private-field leakage.
+
+### Forge 0.4 dogfood
+
+On 19 July 2026, Forge 0.4 reran the official **Creating a Repository** source.
+The current source snapshot had SHA-256
+`b8820e55726a8e3ad1453cd5caf5b7d8d07bc4c17af657d1bdf380a488f75a6f`;
+the official licence snapshot retained SHA-256
+`0bd299267108654713220cbe0bcf91305c72ea31ad58e0d5da03095b5272cb79`.
+The preparation stages produced 4 accepted reviewed labels for 4 serving skills
+and 8 accepted contracts for 8 eligible items, with no exclusions and complete
+two-item skill coverage.
+
+The dogfood caught a Codex structured-output compatibility defect: constant
+contract fields needed explicit JSON types. After that was corrected, the blind
+audit also showed that contract audits require the unchanged item and primary
+mapping—not hashes alone—and that canonical evidence-record hashes must be
+distinguished from excerpt-only hashes. Both are now enforced by schemas,
+audit context, and regression tests.
+
+The updated course itself ended in an auditable residual after the shared three
+round remediation budget: one repaired skill retained only one accepted item.
+No plugin was packaged. This is the required fail-closed behavior and is not a
+claim that the current source snapshot has a production-qualified Forge 0.4
+tutor.
 
 ## Licensing
 

@@ -16,6 +16,8 @@ from .qualification import QualificationRunner
 from .remediation import RemediationRunner
 from .pipeline import ProductionPipeline
 from .validation import ReleaseValidator
+from .skill_labels import SkillLabelReviewer
+from .scoring_contracts import ScoringContractQualifier
 
 
 def write_json(path: Path, value: object) -> None:
@@ -94,6 +96,22 @@ def cmd_qualify(args) -> int:
     return 0 if report["qualified"] else 1
 
 
+def cmd_review_labels(args) -> int:
+    inference = FixtureInference() if args.fixture else CodexInference(args.cache)
+    report = SkillLabelReviewer().review(args.release, args.output, inference,
+                                         max_workers=args.workers)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["complete"] else 1
+
+
+def cmd_qualify_contracts(args) -> int:
+    inference = FixtureInference() if args.fixture else CodexInference(args.cache)
+    report = ScoringContractQualifier().qualify(args.release, args.output, inference,
+                                                 max_workers=args.workers)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["qualified"] else 1
+
+
 def cmd_validate(args) -> int:
     report = ReleaseValidator().validate(args.release)
     print(json.dumps(report, indent=2, sort_keys=True))
@@ -139,6 +157,16 @@ def parser() -> argparse.ArgumentParser:
     qualify.add_argument("release"); qualify.add_argument("--output", required=True)
     qualify.add_argument("--cache", default=".cache/adaptive-forge-qualification")
     qualify.add_argument("--fixture", action="store_true")
+    labels = sub.add_parser("review-labels"); labels.set_defaults(func=cmd_review_labels)
+    labels.add_argument("release"); labels.add_argument("--output", required=True)
+    labels.add_argument("--cache", default=".cache/adaptive-forge-labels")
+    labels.add_argument("--workers", type=int, default=4)
+    labels.add_argument("--fixture", action="store_true")
+    contracts = sub.add_parser("qualify-contracts"); contracts.set_defaults(func=cmd_qualify_contracts)
+    contracts.add_argument("release"); contracts.add_argument("--output", required=True)
+    contracts.add_argument("--cache", default=".cache/adaptive-forge-contracts")
+    contracts.add_argument("--workers", type=int, default=4)
+    contracts.add_argument("--fixture", action="store_true")
     validate = sub.add_parser("validate"); validate.set_defaults(func=cmd_validate)
     validate.add_argument("release")
     remediate = sub.add_parser("remediate"); remediate.set_defaults(func=cmd_remediate)

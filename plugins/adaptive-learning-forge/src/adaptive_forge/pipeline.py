@@ -8,12 +8,14 @@ import shutil
 import time
 from pathlib import Path
 
-from .compiler import AdaptiveCourseCompiler, _write_json
+from .compiler import AdaptiveCourseCompiler, _write_json, _write_jsonl, _write_checksums
 from .licensing import SourceInventory
 from .packager import PluginPackager
 from .qualification import QualificationRunner
 from .remediation import RemediationRunner
 from .validation import ReleaseValidator
+from .skill_labels import SkillLabelReviewer
+from .scoring_contracts import ScoringContractQualifier
 
 
 def _fingerprint(path: Path) -> str:
@@ -95,6 +97,23 @@ class ProductionPipeline:
             return
         _write_json(path, value)
 
+    @staticmethod
+    def _preparation_failure_release(source: Path, output: Path, *, family: str,
+                                     proposals: list[dict]) -> dict:
+        """Adapt preparation failures to the shared immutable remediation seam."""
+        shutil.copytree(source, output)
+        rows = [{"family": family, "proposal": proposal,
+                 "decision": {"decision": "reject", "confidence": 1.0,
+                              "rationale": "preparation stage did not accept this record",
+                              "replacement": None, "critical_error": True},
+                 "evidence_ids": sorted(set(proposal.get("source_evidence_ids", [])
+                                            or proposal.get("evidence_ids", []))),
+                 "context": {}, "agrees": False, "critical_error": True}
+                for proposal in proposals]
+        _write_jsonl(output / "audit/sol_high_qualification.jsonl", rows)
+        _write_checksums(output)
+        return {"family": family, "failures": len(rows)}
+
     def run(self, spec, workspace: str | Path, inference, *, max_rounds: int = 3,
             package_output: str | Path | None = None,
             allow_development_inference: bool = False) -> dict:
@@ -137,7 +156,7 @@ class ProductionPipeline:
 
         draft = workspace / "releases" / "draft-r0"
         build_inputs = {"project_sha256": input_hash, "source_inventory_sha256": inventory_hash,
-                        "compiler_schema": "adaptive-compiler:v9",
+                        "compiler_schema": "adaptive-compiler:v10",
                         "inference_policy": inference_policy}
         if not draft.exists():
             started = time.monotonic()
@@ -197,13 +216,164 @@ class ProductionPipeline:
         qualified_release = None
         remaining_remediation_rounds = max_rounds - remediation_offset
         for round_number in range(remaining_remediation_rounds + 1):
+            labelled = workspace / "releases" / f"labelled-r{round_number}"
+            label_inputs = {"release_sha256": _fingerprint(current),
+                            "label_policy": "adaptive-label-review:v1",
+                            "inference_policy": inference_policy}
+            if not labelled.exists():
+                started = time.monotonic()
+                label_report = self._fresh_stage(
+                    labelled, lambda path: SkillLabelReviewer().review(current, path, inference))
+                label_report["release"] = str(labelled)
+                self._record(workspace, f"review-labels-r{round_number}", inputs=label_inputs,
+                             output=labelled, started=started, details=label_report)
+            else:
+                label_report = self._resume(workspace, f"review-labels-r{round_number}",
+                                            inputs=label_inputs, output=labelled)
+            if not label_report.get("complete"):
+                history.append({"round": round_number, "skill_labels": label_report})
+                if round_number == remaining_remediation_rounds:
+                    residual = {"schema_version": "adaptive-residual-queue:v1",
+                                "qualified": False, "stage": "skill-label-review",
+                                "rounds": history, "last_release": str(labelled),
+                                "preparation": label_report,
+                                "validation": ReleaseValidator().validate(current)}
+                    _write_json(workspace / "residual_review.json", residual)
+                    return residual
+                review_rows = [json.loads(line) for line in
+                               (labelled / "audit/skill_label_reviews.jsonl").read_text().splitlines()
+                               if line.strip()]
+                proposals = [{"skill_id": row["skill_id"]} for row in review_rows
+                             if not row.get("accepted")]
+                failed = workspace / "releases" / f"preparation-failed-r{round_number}"
+                failed_inputs = {"release_sha256": _fingerprint(labelled),
+                                 "family": "skill_labels"}
+                if not failed.exists():
+                    started = time.monotonic()
+                    failure_report = self._fresh_stage(failed, lambda path:
+                        self._preparation_failure_release(
+                            labelled, path, family="skill_labels", proposals=proposals))
+                    self._record(workspace, f"preparation-failed-r{round_number}",
+                                 inputs=failed_inputs, output=failed, started=started,
+                                 details=failure_report)
+                remediation_number = remediation_offset + round_number + 1
+                remediated = workspace / "releases" / f"remediated-r{remediation_number}"
+                remediation_inputs = {"release_sha256": _fingerprint(failed),
+                    "remediation_policy": "adaptive-preparation-remediation:v1",
+                    "family": "skill_labels", "inference_policy": inference_policy}
+                if not remediated.exists():
+                    started = time.monotonic()
+                    remediation = self._fresh_stage(remediated, lambda path:
+                        RemediationRunner().remediate(
+                            failed, path, inference, round_number=remediation_number))
+                    self._record(workspace, f"remediate-r{remediation_number}",
+                                 inputs=remediation_inputs, output=remediated,
+                                 started=started, details=remediation)
+                else:
+                    remediation = self._resume(workspace, f"remediate-r{remediation_number}",
+                                               inputs=remediation_inputs, output=remediated)
+                history[-1]["remediation"] = remediation
+                current = remediated
+                continue
+
+            prepared = workspace / "releases" / f"prepared-r{round_number}"
+            contract_inputs = {"release_sha256": _fingerprint(labelled),
+                               "contract_policy": "adaptive-contract-qualification:v1",
+                               "inference_policy": inference_policy}
+            if not prepared.exists():
+                started = time.monotonic()
+                contract_report = self._fresh_stage(
+                    prepared, lambda path: ScoringContractQualifier().qualify(
+                        labelled, path, inference))
+                contract_report["release"] = str(prepared)
+                self._record(workspace, f"qualify-contracts-r{round_number}",
+                             inputs=contract_inputs, output=prepared,
+                             started=started, details=contract_report)
+            else:
+                contract_report = self._resume(
+                    workspace, f"qualify-contracts-r{round_number}",
+                    inputs=contract_inputs, output=prepared)
+            if not contract_report.get("qualified"):
+                history.append({"round": round_number, "skill_labels": label_report,
+                                "scoring_contracts": contract_report})
+                if round_number == remaining_remediation_rounds:
+                    residual = {"schema_version": "adaptive-residual-queue:v1",
+                                "qualified": False,
+                                "stage": "scoring-contract-qualification",
+                                "rounds": history, "last_release": str(prepared),
+                                "preparation": contract_report,
+                                "validation": ReleaseValidator().validate(prepared)}
+                    _write_json(workspace / "residual_review.json", residual)
+                    return residual
+                exclusions = [json.loads(line) for line in
+                              (prepared / "contracts/scoring-contracts-v1/exclusions.jsonl")
+                              .read_text().splitlines() if line.strip()]
+                prior_feedback_path = current / "audit/preparation_feedback.jsonl"
+                prior_feedback = ([json.loads(line) for line in
+                                   prior_feedback_path.read_text().splitlines() if line.strip()]
+                                  if prior_feedback_path.is_file() else [])
+                repeated = {row.get("record_id") for row in prior_feedback
+                            if row.get("family") == "scoring_contracts"}
+                preparation_family = ("assessment_items" if repeated &
+                                      {row.get("item_id") for row in exclusions}
+                                      else "scoring_contracts")
+                if preparation_family == "assessment_items":
+                    nodes = {row["id"]: row for row in
+                             [json.loads(line) for line in
+                              prepared.joinpath("graph/nodes.jsonl").read_text().splitlines()
+                              if line.strip()]}
+                    specs = {row["item_id"]: row for row in
+                             [json.loads(line) for line in prepared.joinpath(
+                                 "psychometrics/scoring_specs.jsonl").read_text().splitlines()
+                              if line.strip()]}
+                    proposals = [{**specs[row["item_id"]], "item_id": row["item_id"],
+                                  "prompt": nodes[row["item_id"]]["prompt"], "confidence": 1.0,
+                                  "evidence_ids": row.get("source_evidence_ids", [])}
+                                 for row in exclusions]
+                else:
+                    proposals = exclusions
+                failed = workspace / "releases" / f"preparation-failed-r{round_number}"
+                failed_inputs = {"release_sha256": _fingerprint(prepared),
+                                 "family": preparation_family}
+                if not failed.exists():
+                    started = time.monotonic()
+                    failure_report = self._fresh_stage(failed, lambda path:
+                        self._preparation_failure_release(
+                            prepared, path, family=preparation_family,
+                            proposals=proposals))
+                    self._record(workspace, f"preparation-failed-r{round_number}",
+                                 inputs=failed_inputs, output=failed, started=started,
+                                 details=failure_report)
+                else:
+                    self._resume(workspace, f"preparation-failed-r{round_number}",
+                                 inputs=failed_inputs, output=failed)
+                remediation_number = remediation_offset + round_number + 1
+                remediated = workspace / "releases" / f"remediated-r{remediation_number}"
+                remediation_inputs = {"release_sha256": _fingerprint(failed),
+                    "remediation_policy": "adaptive-preparation-remediation:v1",
+                    "family": preparation_family, "inference_policy": inference_policy}
+                if not remediated.exists():
+                    started = time.monotonic()
+                    remediation = self._fresh_stage(remediated, lambda path:
+                        RemediationRunner().remediate(
+                            failed, path, inference, round_number=remediation_number))
+                    self._record(workspace, f"remediate-r{remediation_number}",
+                                 inputs=remediation_inputs, output=remediated,
+                                 started=started, details=remediation)
+                else:
+                    remediation = self._resume(workspace, f"remediate-r{remediation_number}",
+                                               inputs=remediation_inputs, output=remediated)
+                history[-1]["remediation"] = remediation
+                current = remediated
+                continue
+
             qualification = workspace / "releases" / f"qualified-r{round_number}"
-            qualification_inputs = {"release_sha256": _fingerprint(current),
-                                    "qualification_policy": "sol-high-risk-and-baseline-sample:v4",
+            qualification_inputs = {"release_sha256": _fingerprint(prepared),
+                                    "qualification_policy": "sol-high-six-family-blind-audit:v6",
                                     "inference_policy": inference_policy}
             if not qualification.exists():
                 started = time.monotonic()
-                report = self._fresh_stage(qualification, lambda path: QualificationRunner().qualify(current, path, inference))
+                report = self._fresh_stage(qualification, lambda path: QualificationRunner().qualify(prepared, path, inference))
                 self._record(workspace, f"qualify-r{round_number}",
                     inputs=qualification_inputs, output=qualification,
                     started=started, details=report)
@@ -211,7 +381,9 @@ class ProductionPipeline:
                 self._resume(workspace, f"qualify-r{round_number}",
                              inputs=qualification_inputs, output=qualification)
                 report = json.loads((qualification / "audit/model_qualification_report.json").read_text())
-            history.append({"round": round_number, "qualification": report})
+            history.append({"round": round_number, "skill_labels": label_report,
+                            "scoring_contracts": contract_report,
+                            "qualification": report})
             if report["qualified"] or (development_simulation and report.get("audit_passed")):
                 qualified_release = qualification
                 break
@@ -220,7 +392,7 @@ class ProductionPipeline:
             remediation_number = remediation_offset + round_number + 1
             remediated = workspace / "releases" / f"remediated-r{remediation_number}"
             remediation_inputs = {"qualification_sha256": _fingerprint(qualification),
-                                  "remediation_policy": "atomic-linked-repair:v8",
+                    "remediation_policy": "atomic-linked-repair:v9",
                                   "inference_policy": inference_policy}
             if not remediated.exists():
                 started = time.monotonic()
@@ -262,7 +434,7 @@ class ProductionPipeline:
         destination = Path(package_output) if package_output else workspace / "packages"
         plugin = destination / f"{spec.project_id}-adaptive-tutor"
         package_inputs = {"release_sha256": _fingerprint(qualified_release),
-                          "packager_schema": "adaptive-plugin:v4", "runtime_protocol": "v4"}
+                          "packager_schema": "adaptive-plugin:v5", "runtime_protocol": "v5"}
         if plugin.exists():
             self._resume(workspace, "package", inputs=package_inputs, output=plugin)
         else:

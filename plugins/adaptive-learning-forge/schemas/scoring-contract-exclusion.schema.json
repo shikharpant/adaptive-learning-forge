@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adaptive-scoring-contract-exclusion:v1",
+  "type": "object",
+  "required": ["schema_version", "contract_key", "item_id", "skill_id", "release_build_fingerprint", "item_content_sha256", "primary_mapping_sha256", "evidence_ids", "evidence_sha256", "contract_prompt_version", "contract_schema_version", "inference_policy_sha256", "source_evidence_ids", "terminal_reason", "qualification_status"],
+  "properties": {
+    "schema_version": {"const": "adaptive-scoring-contract-exclusion:v1"},
+    "contract_key": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "item_id": {"type": "string", "minLength": 1}, "skill_id": {"type": "string", "minLength": 1},
+    "release_build_fingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "item_content_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "primary_mapping_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "evidence_ids": {"type": "array", "items": {"type": "string"}},
+    "evidence_sha256": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[a-f0-9]{64}$"}},
+    "contract_prompt_version": {"const": "adaptive-contract-qualification:v1"},
+    "contract_schema_version": {"const": "adaptive-scoring-contract:v1"},
+    "inference_policy_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "source_evidence_ids": {"type": "array", "items": {"type": "string"}},
+    "terminal_reason": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "qualification_status": {"const": "excluded"}
+  },
+  "additionalProperties": false
+}

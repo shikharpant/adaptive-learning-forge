@@ -26,6 +26,7 @@ class RemediationRunner:
 
     FAMILY_ASSERTION = {
         "skills": "skill", "mappings": "mapping", "scoring_items": "scoring_item",
+        "assessment_items": "scoring_item",
         "prerequisites": "prerequisite",
     }
 
@@ -43,6 +44,9 @@ class RemediationRunner:
         # item-count gate.
         audits = _read_jsonl(audit_path) if audit_path.is_file() else []
         failures = [row for row in audits if not _accepted(row.get("decision", {}))]
+        for failure in failures:
+            if failure.get("family") == "assessment_items":
+                failure["family"] = "scoring_items"
         evidence = {row["id"]: row for row in _read_jsonl(output / "graph/evidence.jsonl")}
         nodes = _read_jsonl(output / "graph/nodes.jsonl")
         skills = _read_jsonl(output / "graph/skills.jsonl")
@@ -54,6 +58,20 @@ class RemediationRunner:
         reviews = _read_jsonl(output / "audit/model_reviews.jsonl")
         resolutions: list[dict] = []
         id_replacements: dict[str, str] = {}
+        prior_feedback_path = output / "audit/preparation_feedback.jsonl"
+        preparation_feedback = (_read_jsonl(prior_feedback_path)
+                                if prior_feedback_path.is_file() else [])
+        for failure in failures:
+            if failure.get("family") in {"skill_labels", "scoring_contracts"}:
+                proposal = failure.get("proposal", {})
+                record_id = (proposal.get("skill_id") if failure["family"] == "skill_labels"
+                             else proposal.get("item_id"))
+                preparation_feedback.append({"family": failure["family"],
+                    "record_id": record_id, "decision": failure.get("decision"),
+                    "remediation_round": round_number})
+                resolutions.append({"family": failure["family"],
+                    "outcome": ("regenerate_label" if failure["family"] == "skill_labels"
+                                else "regenerate_contract"), "record_id": record_id})
 
         def prompt_conflict(prompt: str, *, exclude_item_id: str | None = None) -> bool:
             normalized = " ".join(str(prompt).casefold().split())
@@ -634,8 +652,17 @@ class RemediationRunner:
         _write_jsonl(output / "psychometrics/skill_mastery_priors.jsonl", priors)
         _write_jsonl(output / "prerequisites/requirement_groups.jsonl", groups)
         _write_jsonl(output / "audit/model_reviews.jsonl", reviews)
+        if preparation_feedback:
+            _write_jsonl(output / "audit/preparation_feedback.jsonl", preparation_feedback)
         _write_jsonl(output / f"audit/remediation_round_{round_number}.jsonl", resolutions)
+        shutil.rmtree(output / "catalog/skill-labels-v1", ignore_errors=True)
+        shutil.rmtree(output / "contracts/scoring-contracts-v1", ignore_errors=True)
+        for private_audit in ("skill_label_reviews.jsonl", "scoring_contract_reviews.jsonl",
+                              "sol_high_qualification.jsonl", "model_qualification_report.json"):
+            (output / "audit" / private_audit).unlink(missing_ok=True)
         manifest.pop("model_qualification", None)
+        manifest.pop("preparation", None)
+        manifest["schema_version"] = "adaptive-serving-release:v2"
         manifest["release_status"] = "remediating"
         manifest["release_claim"] = "low-stakes-provisional"
         manifest["remediation_round"] = round_number

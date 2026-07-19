@@ -136,7 +136,7 @@ class AdaptiveCourseCompiler:
         build_fingerprint = hashlib.sha256(json.dumps({
             "project": spec.to_dict(),
             "sources": sorted(row.get("sha256") for row in inventory.records),
-            "compiler_schema": "adaptive-compiler:v9",
+            "compiler_schema": "adaptive-compiler:v10",
             "inference": inference_identity,
         }, sort_keys=True).encode()).hexdigest()
         if output.exists():
@@ -605,6 +605,7 @@ class AdaptiveCourseCompiler:
         _write_jsonl(output / "prerequisites" / "requirement_groups.jsonl", requirement_groups)
         _write_json(output / "audit" / "source_inventory.json", inventory.to_dict())
         manifest = {"schema_version": "adaptive-serving-release:v2", "project_id": spec.project_id,
+                    "compiler_schema": "adaptive-compiler:v10",
                     "title": spec.title, "subject": spec.subject, "language": spec.language,
                     "release_status": "draft", "release_claim": "low-stakes-provisional",
                     "model_roles": spec.model_roles, "counts": metrics, "licenses": {

@@ -13,12 +13,17 @@ scripts/adaptive-forge run ./adaptive-project.json \
 2. `inventory`: checksum sources and enforce the fail-closed licensing gate.
 3. `build`: deterministically parse content, then run objective, skill, mapping,
    assessment, and prerequisite inference through the configured authorities.
-4. `remediate`: repair failed skills, mappings, scoring items, and prerequisite
-   assertions through fresh Luna/Sol review, for at most three rounds.
-5. `qualify`: run the blind evidence-backed Sol-high audit into a new immutable release directory.
-6. `validate`: check endpoints, evidence, accepted-only serving state, primary
-   Q-matrix mappings, prerequisite groups, and provisional parameter labels.
-7. `package`: emit curated excerpts and an independently installable tutor only
+4. `review-labels`: produce exactly one independently reviewed learner-facing
+   label for every serving skill. Missing or duplicate labels block release.
+5. `qualify-contracts`: produce one accepted-or-excluded disposition for every
+   primary-Q item and enforce skill-coverage and trajectory gates.
+6. `remediate`: repair skills, labels, mappings, assessment prompts, contracts,
+   and prerequisites through fresh Luna/Sol review, for at most three rounds.
+7. `qualify`: run the six-family blind evidence-backed Sol-high audit into a new immutable release directory.
+8. `validate`: verify endpoints, nested ledgers, evidence and source hashes,
+   complete label/contract coverage, primary mappings, prerequisite groups, and
+   provisional parameter labels.
+9. `package`: emit curated excerpts and an independently installable v3 tutor only
    after all qualification families pass.
 
 Example:

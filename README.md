@@ -7,7 +7,8 @@ Point it at HTML, EPUB, a text-based PDF, DOCX, Markdown, plain text, a director
 or one directly downloadable source URL. The Forge preserves source evidence
 and licensing, extracts atomic skills, creates reviewed teaching and assessment
 mappings, enriches prerequisites, seeds provisional mastery parameters, and
-packages a local stdio MCP with durable SQLite learner progress.
+reviews learner-facing skill labels, qualifies a complete scoring-contract
+disposition, and packages a local stdio MCP with durable SQLite learner progress.
 
 The model authority is fixed:
 
@@ -59,10 +60,30 @@ plugins/adaptive-learning-forge/scripts/adaptive-forge run \
 ```
 
 Production `run` uses immutable hash-gated stages and at most three linked
-remediation rounds. It packages only when skill, mapping, scoring-item, and
-prerequisite qualification families all pass. Unsupported inputs, ambiguous
+remediation rounds. Its serving-release path is:
+
+```text
+build → review-labels → qualify-contracts → six-family blind audit → validate → package
+```
+
+It packages only when skills, reviewed labels, mappings, assessment items,
+qualified scoring contracts, and prerequisites all pass. Unsupported inputs, ambiguous
 licensing, unresolved evidence, and failed qualification remain explicit
 residuals instead of being silently accepted.
+
+The preparation stages can also be debugged independently:
+
+```bash
+plugins/adaptive-learning-forge/scripts/adaptive-forge review-labels \
+  /path/to/release --output /path/to/labelled --cache /private/model-cache
+
+plugins/adaptive-learning-forge/scripts/adaptive-forge qualify-contracts \
+  /path/to/labelled --output /path/to/prepared --cache /private/model-cache
+```
+
+Both outputs are immutable, resumable through the production pipeline, sorted
+by immutable ID, and checksum-locked. Exit status 1 means unresolved qualified
+work; status 2 means a structural or configuration error.
 
 ## Generated tutor
 
@@ -70,7 +91,8 @@ Each generated plugin is self-contained and includes:
 
 - a Codex orchestration skill;
 - an eight-tool stdio MCP server;
-- curated graph, Q-matrix, scoring, prerequisite, evidence, and licence data;
+- curated graph, Q-matrix, reviewed-label, qualified-contract, prerequisite,
+  evidence, and licence data;
 - a checksum-locked offline Python wheelhouse;
 - release-fingerprint-scoped SQLite learner state;
 - deterministic and model-assisted scoring contracts;
@@ -100,7 +122,11 @@ cd plugins/adaptive-learning-forge/wheelhouse/macos-arm64-cp311
 shasum -a 256 -c checksums.sha256
 ```
 
-The 0.3.0 release has 50 passing Forge tests. Its production dogfood created a
+Forge 0.4 introduces `adaptive-serving-release:v3`, runtime protocol v5,
+`adaptive-codex-inference:v6`, and `adaptive-compiler:v10`. Existing v2 releases
+remain validatable for audit, but Forge 0.4 packaging requires rebuilding them.
+
+The 0.3.0 production dogfood created a
 qualified adaptive tutor from Software Carpentry's CC BY 4.0 **Creating a
 Repository** lesson and separately demonstrated the intended fail-closed path
 on an insufficiently supported Shell objective. See the

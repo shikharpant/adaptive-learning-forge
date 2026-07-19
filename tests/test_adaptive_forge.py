@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 import zipfile
+import io
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 
@@ -25,11 +27,124 @@ from adaptive_forge.inference import CodexInference
 from adaptive_forge.compiler import _write_checksums
 from adaptive_forge.qualification import QualificationRunner
 from adaptive_forge.remediation import RemediationRunner
+from adaptive_forge.skill_labels import SkillLabelReviewer
+from adaptive_forge.scoring_contracts import ScoringContractQualifier
 from adaptive_forge.sources import SourceParser
 from adaptive_forge.downloads import validate_public_https_url
+from adaptive_forge.cli import main as forge_main
 
 
 class AdaptiveForgeContractTests(unittest.TestCase):
+    def test_review_labels_creates_complete_immutable_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = AdaptiveCourseCompiler().compile(
+                self.fixture_spec(root, "reviewed-labels"), root / "draft", FixtureInference())
+            output = root / "labelled"
+            report = SkillLabelReviewer().review(draft.path, output, FixtureInference())
+            skills = [json.loads(line) for line in
+                      (draft.path / "graph/skills.jsonl").read_text().splitlines()]
+            labels = [json.loads(line) for line in
+                      (output / "catalog/skill-labels-v1/labels.jsonl").read_text().splitlines()]
+
+            self.assertTrue(report["complete"])
+            self.assertEqual([row["skill_id"] for row in labels],
+                             sorted(row["id"] for row in skills))
+            self.assertEqual(labels[0]["source_statement"], skills[0]["statement"])
+            self.assertEqual(
+                labels[0]["source_statement_sha256"],
+                __import__("hashlib").sha256(skills[0]["statement"].encode()).hexdigest())
+            self.assertEqual(labels[0]["review_status"], "accepted")
+            self.assertTrue((output / "catalog/skill-labels-v1/checksums.sha256").is_file())
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                SkillLabelReviewer().review(draft.path, output, FixtureInference())
+
+    def test_qualify_contracts_disposes_every_primary_item_and_gates_coverage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = AdaptiveCourseCompiler().compile(
+                self.fixture_spec(root, "qualified-contracts"), root / "draft", FixtureInference())
+            SkillLabelReviewer().review(draft.path, root / "labelled", FixtureInference())
+            report = ScoringContractQualifier().qualify(
+                root / "labelled", root / "prepared", FixtureInference())
+            qmatrix = [json.loads(line) for line in
+                       (draft.path / "qmatrix/primary_q_matrix.jsonl").read_text().splitlines()]
+            contracts = [json.loads(line) for line in
+                         (root / "prepared/contracts/scoring-contracts-v1/contracts.jsonl").read_text().splitlines()]
+            exclusions = (root / "prepared/contracts/scoring-contracts-v1/exclusions.jsonl").read_text()
+
+            self.assertTrue(report["qualified"], report)
+            self.assertEqual([row["item_id"] for row in contracts],
+                             sorted(row["item_id"] for row in qmatrix))
+            self.assertEqual(exclusions, "")
+            self.assertTrue(all(row["schema_version"] == "adaptive-qualified-scoring-contract:v1"
+                                for row in contracts))
+            self.assertTrue(report["coverage"]["skill_minimum_ready"])
+            self.assertTrue(report["coverage"]["diagnostic_trajectories_complete"])
+            self.assertTrue(ReleaseValidator().validate(root / "prepared")["valid"])
+            audit = QualificationRunner().qualify(
+                root / "prepared", root / "audited", FixtureInference())
+            self.assertEqual({row["family"] for row in audit["families"]},
+                             {"skills", "skill_labels", "mappings", "assessment_items",
+                              "scoring_contracts", "prerequisites"})
+            self.assertTrue(audit["audit_passed"])
+            blind_rows = [json.loads(line) for line in
+                          (root / "audited/audit/sol_high_qualification.jsonl")
+                          .read_text().splitlines()]
+            self.assertTrue(all("generation" not in row["proposal"]
+                                and "verification" not in row["proposal"]
+                                for row in blind_rows if row["family"] in {
+                                    "skill_labels", "scoring_contracts"}))
+            contract_audits = [row for row in blind_rows
+                               if row["family"] == "scoring_contracts"]
+            self.assertTrue(all(row["context"]["item"].get("prompt")
+                                and row["context"]["primary_mapping"].get("item_id")
+                                == row["proposal"]["item_id"] for row in contract_audits))
+
+    def test_contract_exclusion_is_explicit_and_cannot_bypass_coverage(self):
+        class ExcludeOneContract(FixtureInference):
+            def infer(self, task, payload, *, role):
+                item_id = str(payload.get("item", {}).get("id", ""))
+                if task == "scoring-contract-review" and item_id.endswith(":1"):
+                    return {"decision": "reject", "corrected_contract": None,
+                            "confidence": 1.0, "rationale": "ambiguous contract",
+                            "critical_error": True}
+                if task == "scoring-contract-adjudication" and item_id.endswith(":1"):
+                    return {"decision": "exclude", "contract": None, "confidence": 1.0,
+                            "rationale": "evidence cannot support safe scoring",
+                            "critical_error": True}
+                return super().infer(task, payload, role=role)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = AdaptiveCourseCompiler().compile(
+                self.fixture_spec(root, "excluded-contract"), root / "draft", FixtureInference())
+            SkillLabelReviewer().review(draft.path, root / "labelled", FixtureInference())
+            report = ScoringContractQualifier().qualify(
+                root / "labelled", root / "prepared", ExcludeOneContract())
+            exclusions = [json.loads(line) for line in
+                          (root / "prepared/contracts/scoring-contracts-v1/exclusions.jsonl")
+                          .read_text().splitlines()]
+
+        self.assertFalse(report["qualified"])
+        self.assertEqual(report["excluded_items"], 1)
+        self.assertEqual(exclusions[0]["qualification_status"], "excluded")
+        self.assertFalse(report["coverage"]["skill_minimum_ready"])
+
+    def test_preparation_cli_commands_use_documented_exit_codes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = AdaptiveCourseCompiler().compile(
+                self.fixture_spec(root, "preparation-cli"), root / "draft", FixtureInference())
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(forge_main(["review-labels", str(draft.path), "--output",
+                                            str(root / "labelled"), "--fixture"]), 0)
+                self.assertEqual(forge_main(["qualify-contracts", str(root / "labelled"),
+                                            "--output", str(root / "prepared"), "--fixture"]), 0)
+                self.assertEqual(forge_main(["validate", str(root / "prepared")]), 0)
+                self.assertEqual(forge_main(["review-labels", str(draft.path), "--output",
+                                            str(root / "labelled"), "--fixture"]), 2)
+
     def test_forge_launcher_does_not_write_python_cache_into_plugin_source(self):
         launcher = Path("plugins/adaptive-learning-forge/scripts/adaptive-forge").read_text(
             encoding="utf-8")
@@ -48,6 +163,13 @@ class AdaptiveForgeContractTests(unittest.TestCase):
             "license_evidence": "https://creativecommons.org/licenses/by/4.0/",
             "license_evidence_snapshot": str(license_snapshot)}],
         })
+
+    def prepare_v3(self, draft, root: Path) -> Path:
+        labelled = root / f"{draft.path.name}-labelled"
+        prepared = root / f"{draft.path.name}-prepared"
+        SkillLabelReviewer().review(draft.path, labelled, FixtureInference())
+        ScoringContractQualifier().qualify(labelled, prepared, FixtureInference())
+        return prepared
 
     def test_carpentries_objective_directive_is_parsed_deterministically(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -98,7 +220,7 @@ class AdaptiveForgeContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             draft = AdaptiveCourseCompiler().compile(self.fixture_spec(root), root / "draft", FixtureInference())
-            with self.assertRaisesRegex(ValueError, "model-qualified"):
+            with self.assertRaisesRegex(ValueError, "adaptive-serving-release:v3"):
                 PluginPackager().package(draft.path, root / "packages")
 
     def test_fixture_inference_cannot_claim_or_package_a_production_run(self):
@@ -110,8 +232,12 @@ class AdaptiveForgeContractTests(unittest.TestCase):
                                          package_output=root / "packages")
             draft = AdaptiveCourseCompiler().compile(spec, root / "draft", FixtureInference())
             QualificationRunner().qualify(draft.path, root / "qualified", FixtureInference())
+            SkillLabelReviewer().review(root / "qualified", root / "qualified-labelled",
+                                        FixtureInference())
+            ScoringContractQualifier().qualify(root / "qualified-labelled", root / "prepared",
+                                                FixtureInference())
             with self.assertRaisesRegex(ValueError, "Codex model-qualified"):
-                PluginPackager().package(root / "qualified", root / "packages")
+                PluginPackager().package(root / "prepared", root / "packages")
 
     def test_qualification_includes_all_required_families(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -292,6 +418,40 @@ class AdaptiveForgeContractTests(unittest.TestCase):
             self.assertIn("runtime-cp311-$LOCK_ID", bootstrap)
             self.assertIn("1>&2", bootstrap)
             self.assertIn("bootstrap-lock", bootstrap)
+
+    def test_pipeline_retries_excluded_contract_through_shared_remediation_budget(self):
+        class AcceptContractAfterFeedback(FixtureInference):
+            def __init__(self):
+                super().__init__()
+                self.contract_attempts = {}
+
+            def infer(self, task, payload, *, role):
+                item_id = str(payload.get("item", {}).get("id", ""))
+                if task == "scoring-contract":
+                    self.contract_attempts[item_id] = self.contract_attempts.get(item_id, 0) + 1
+                if (task == "scoring-contract-review" and item_id.endswith(":1")
+                        and self.contract_attempts.get(item_id) == 1):
+                    return {"decision": "reject", "corrected_contract": None,
+                            "confidence": 1.0, "rationale": "regenerate with feedback",
+                            "critical_error": True}
+                if (task == "scoring-contract-adjudication" and item_id.endswith(":1")
+                        and self.contract_attempts.get(item_id) == 1):
+                    return {"decision": "exclude", "contract": None, "confidence": 1.0,
+                            "rationale": "first contract remains ambiguous",
+                            "critical_error": True}
+                return super().infer(task, payload, role=role)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = ProductionPipeline().run(
+                self.fixture_spec(root, "contract-retry"), root / "workspace",
+                AcceptContractAfterFeedback(), package_output=root / "packages",
+                allow_development_inference=True)
+
+        self.assertTrue(report["development_audit_passed"])
+        self.assertEqual(len(report["rounds"]), 2)
+        self.assertEqual(report["rounds"][0]["remediation"]["unresolved"], 0)
+        self.assertTrue(report["validation"]["valid"])
 
     def test_production_pipeline_resumes_only_hash_matching_stages(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -709,7 +869,7 @@ class AdaptiveForgeContractTests(unittest.TestCase):
 
     def test_codex_cache_identity_covers_policy_model_effort_and_schema(self):
         identity = CodexInference("unused").cache_identity("mapping-review", "judge")
-        self.assertEqual(identity["policy_version"], "adaptive-codex-inference:v5")
+        self.assertEqual(identity["policy_version"], "adaptive-codex-inference:v6")
         self.assertEqual(identity["model"], "gpt-5.6-sol")
         self.assertEqual(identity["reasoning_effort"], "low")
         self.assertEqual(identity["output_schema"]["required"],
@@ -728,6 +888,9 @@ class AdaptiveForgeContractTests(unittest.TestCase):
                      "prerequisite", "skill-remediation", "mapping-remediation",
                      "item-remediation", "prerequisite-remediation"}:
             self.assertNotIn("uniqueItems", keywords(inference._schema(task, "worker")), task)
+        contract = inference._schema("scoring-contract", "worker")
+        self.assertEqual(contract["properties"]["schema_version"]["type"], "string")
+        self.assertEqual(contract["properties"]["parameter_status"]["type"], "string")
 
     def test_inventory_fails_closed_without_documented_license(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -895,7 +1058,8 @@ class AdaptiveForgeContractTests(unittest.TestCase):
                 "language": "en", "audience": "learners", "sources": [{"path": str(material),
                 "license": "CC-BY-4.0", "license_evidence": "https://creativecommons.org/licenses/by/4.0/"}]})
             draft = AdaptiveCourseCompiler().compile(spec, root / "draft", FixtureInference())
-            plugin = PluginPackager().package(draft.path, root / "generated", allow_draft=True)
+            plugin = PluginPackager().package(self.prepare_v3(draft, root), root / "generated",
+                                               allow_draft=True)
 
             self.assertTrue((plugin / ".codex-plugin" / "plugin.json").is_file())
             self.assertTrue((plugin / "skills" / "learn-cell-biology" / "SKILL.md").is_file())
@@ -915,7 +1079,8 @@ class AdaptiveForgeContractTests(unittest.TestCase):
             root = Path(directory)
             draft = AdaptiveCourseCompiler().compile(
                 self.fixture_spec(root, "bootstrap-clean"), root / "draft", FixtureInference())
-            plugin = PluginPackager().package(draft.path, root / "generated", allow_draft=True)
+            plugin = PluginPackager().package(self.prepare_v3(draft, root), root / "generated",
+                                               allow_draft=True)
             runtime = root / "runtime"
             env = {**os.environ, "ADAPTIVE_RUNTIME_DIR": str(runtime),
                    "PYTHON": sys.executable}
@@ -943,7 +1108,8 @@ class AdaptiveForgeContractTests(unittest.TestCase):
             root = Path(directory)
             draft = AdaptiveCourseCompiler().compile(
                 self.fixture_spec(root, "installation-probe"), root / "draft", FixtureInference())
-            plugin = PluginPackager().package(draft.path, root / "generated", allow_draft=True)
+            plugin = PluginPackager().package(self.prepare_v3(draft, root), root / "generated",
+                                               allow_draft=True)
             verifier = plugin / "scripts" / "verify-installation"
             probe = plugin / "scripts" / "verify_installation.py"
             self.assertTrue(verifier.is_file())
@@ -984,7 +1150,8 @@ class AdaptiveForgeContractTests(unittest.TestCase):
                 "license_evidence": "https://creativecommons.org/licenses/by/4.0/"}],
             })
             release = AdaptiveCourseCompiler().compile(spec, root / "release", FixtureInference())
-            plugin = PluginPackager().package(release.path, root / "generated", allow_draft=True)
+            plugin = PluginPackager().package(self.prepare_v3(release, root), root / "generated",
+                                               allow_draft=True)
             serve = plugin / "scripts" / "serve.py"
             old_argv = sys.argv
             old_state = os.environ.get("ADAPTIVE_STATE_DIR")
@@ -1016,7 +1183,8 @@ class AdaptiveForgeContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             draft = AdaptiveCourseCompiler().compile(self.fixture_spec(root, "runtime-contract"), root / "draft", FixtureInference())
-            plugin = PluginPackager().package(draft.path, root / "generated", allow_draft=True)
+            plugin = PluginPackager().package(self.prepare_v3(draft, root), root / "generated",
+                                               allow_draft=True)
             serve = plugin / "scripts/serve.py"; release = plugin / "artifacts/serving"
             old_argv = sys.argv; old_state = os.environ.get("ADAPTIVE_STATE_DIR"); old_draft = os.environ.get("ADAPTIVE_ALLOW_DRAFT")
             try:
@@ -1095,7 +1263,8 @@ class AdaptiveForgeContractTests(unittest.TestCase):
                 "license_evidence": str(snapshot),
                 "license_evidence_snapshot": str(snapshot)}]})
             draft = AdaptiveCourseCompiler().compile(spec, root / "draft", FixtureInference())
-            plugin = PluginPackager().package(draft.path, root / "generated", allow_draft=True)
+            plugin = PluginPackager().package(self.prepare_v3(draft, root), root / "generated",
+                                               allow_draft=True)
             serve = plugin / "scripts/serve.py"; release = plugin / "artifacts/serving"
             old_argv = sys.argv; old_state = os.environ.get("ADAPTIVE_STATE_DIR")
             old_draft = os.environ.get("ADAPTIVE_ALLOW_DRAFT")
@@ -1128,7 +1297,8 @@ class AdaptiveForgeContractTests(unittest.TestCase):
             root = Path(directory)
             draft = AdaptiveCourseCompiler().compile(
                 self.fixture_spec(root, "later-mastery"), root / "draft", FixtureInference())
-            plugin = PluginPackager().package(draft.path, root / "generated", allow_draft=True)
+            plugin = PluginPackager().package(self.prepare_v3(draft, root), root / "generated",
+                                               allow_draft=True)
             serve = plugin / "scripts/serve.py"; release = plugin / "artifacts/serving"
             old_argv = sys.argv; old_state = os.environ.get("ADAPTIVE_STATE_DIR")
             old_draft = os.environ.get("ADAPTIVE_ALLOW_DRAFT")
@@ -1160,7 +1330,8 @@ class AdaptiveForgeContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             draft = AdaptiveCourseCompiler().compile(self.fixture_spec(root, "tamper-test"), root / "draft", FixtureInference())
-            plugin = PluginPackager().package(draft.path, root / "generated", allow_draft=True)
+            plugin = PluginPackager().package(self.prepare_v3(draft, root), root / "generated",
+                                               allow_draft=True)
             release = plugin / "artifacts/serving"
             (release / "graph/nodes.jsonl").write_text((release / "graph/nodes.jsonl").read_text() + "\n")
             serve = plugin / "scripts/serve.py"
@@ -1196,7 +1367,8 @@ class AdaptiveForgeContractTests(unittest.TestCase):
             root = Path(directory)
             draft = AdaptiveCourseCompiler().compile(
                 self.fixture_spec(root, "runtime-ledger"), root / "draft", FixtureInference())
-            plugin = PluginPackager().package(draft.path, root / "generated", allow_draft=True)
+            plugin = PluginPackager().package(self.prepare_v3(draft, root), root / "generated",
+                                               allow_draft=True)
             release = plugin / "artifacts/serving"
             (release / "rogue.json").write_text("{}", encoding="utf-8")
             serve = plugin / "scripts/serve.py"

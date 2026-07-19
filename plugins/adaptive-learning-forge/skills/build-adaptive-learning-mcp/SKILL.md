@@ -16,7 +16,9 @@ wording, licences, checksums, and evidence before semantic normalization.
 3. Run `scripts/adaptive-forge init`, then `inventory`. Stop on a licence,
    language, missing-source, scanned-PDF, or unsupported-format blocker.
 4. Prefer `scripts/adaptive-forge run` for production; it builds immutable
-   stages, remediates failed assertions, qualifies, validates, and packages.
+   stages, reviews every serving-skill label, qualifies every primary-Q item
+   into an accepted scoring contract or explicit exclusion, remediates failed
+   assertions, runs the six-family blind audit, validates, and packages.
    The configured authorities are fixed:
    - Luna medium proposes every high-volume semantic assertion.
    - Sol low independently judges every assertion.
@@ -24,8 +26,9 @@ wording, licences, checksums, and evidence before semantic normalization.
      qualification sample.
 5. If qualification fails after three remediation rounds, stop with the
    residual queue. Do not package it as production.
-6. For manual stage debugging, run `build`, `qualify`, `remediate`, and
-   `validate` separately. `package` accepts only model-qualified releases;
+6. For manual stage debugging, run `build`, `review-labels`,
+   `qualify-contracts`, `qualify`, `remediate`, and `validate` separately.
+   `package` accepts only v3 model-qualified releases;
    `--allow-draft` is development-only.
 7. Validate the generated skill and plugin with the official validators.
 8. Report the draft/model-qualified status, coverage, exclusions, licences, and
@@ -44,6 +47,11 @@ after an interrupted or failed stage.
 - Never infer a hard prerequisite from curriculum order alone.
 - Keep generated diagnostic items immutable, provisional, evidence-backed, and
   reviewed. Runtime variants are practice-only.
+- Never silently fall back from a missing reviewed label to the semantic source
+  statement. Missing labels block packaging.
+- Every primary-Q item must have exactly one accepted-or-excluded contract
+  disposition. Exclusions are allowed only while every skill retains at least
+  two contract-ready items and diagnostic trajectories terminate safely.
 - Keep primary and supporting assessment mappings distinct. Learner models use
   accepted primary mappings only.
 - Never fabricate reliability, DIF, calibrated IRT parameters, or human review.

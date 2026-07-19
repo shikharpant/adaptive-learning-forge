@@ -44,8 +44,8 @@ PRIVATE_KEYS = {
     "student_response_delimited",
     "worked_solution",
 }
-EXPECTED_SCHEMA = "adaptive-learning-transition:v4"
-EXPECTED_PROTOCOL = "adaptive-codex-tutor:v4"
+EXPECTED_SCHEMA = "adaptive-learning-transition:v5"
+EXPECTED_PROTOCOL = "adaptive-codex-tutor:v5"
 
 
 def _all_keys(value: object) -> set[str]:
